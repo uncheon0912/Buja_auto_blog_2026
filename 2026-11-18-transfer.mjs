@@ -1,16 +1,16 @@
-import { DEFAULT_ACCENT } from './2026-11-18-core.mjs';
+import { DEFAULT_ACCENT, disclosureBlocks, publicationTitle } from './2026-11-18-core.mjs';
 import { blocksOf, photoPlacements, renderBlock, textOfBlock } from './2026-11-18-document.mjs';
 import { getData } from './2026-11-18-assets.mjs';
 import { connectionKey, transferKey, platformNames, platformOf } from './2026-11-18-platforms.mjs';
 import { editorBridge } from './2026-11-18-editor.mjs';
 
-export async function connectionFor(windowId) {
-  const key = connectionKey(windowId);
+export async function connectionFor(windowId, workspace) {
+  const key = connectionKey(windowId, workspace);
   return (await chrome.storage.session.get(key))[key] || null;
 }
 
-export async function transferFor(windowId) {
-  const key = transferKey(windowId);
+export async function transferFor(windowId, workspace) {
+  const key = transferKey(windowId, workspace);
   return (await chrome.storage.session.get(key))[key] || null;
 }
 
@@ -23,27 +23,28 @@ export async function clearDraftTransfers(draftId,windowId){
   if(keys.length)await chrome.storage.session.remove(keys);
 }
 
-export async function recoverTransfer(windowId) {
-  const previous = await transferFor(windowId);
+export async function recoverTransfer(windowId, workspace) {
+  const previous = await transferFor(windowId, workspace);
   if (previous?.status !== 'running' || activeTransfers.has(windowId)) return previous;
-  const connection = await connectionFor(windowId);
+  const connection = await connectionFor(windowId, workspace);
   const checked = await checkResume(connection, previous);
   const recovered = {
     ...previous, status: checked ? 'retryable' : 'review',
     message: checked ? progressMessage(previous, '전송이 중단됐습니다. 확인된 위치부터 이어넣을 수 있습니다.')
       : progressMessage(previous, '전송이 중단됐습니다. 편집기에 들어간 내용을 확인해주세요.')
   };
-  if (activeTransfers.has(windowId)) return transferFor(windowId);
-  await chrome.storage.session.set({ [transferKey(windowId)]: recovered });
+  if (activeTransfers.has(windowId)) return transferFor(windowId, workspace);
+  await chrome.storage.session.set({ [transferKey(windowId, workspace)]: recovered });
   return recovered;
 }
 
-export async function connectEditor(windowId, tabId) {
+export async function connectEditor(windowId, tabId, workspace) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || tab.windowId !== windowId || !tab.active) {
     throw Error('연결하려는 글쓰기 화면을 선택한 상태에서 다시 눌러주세요.');
   }
   const platform = platformOf(tab.url);
+  if (workspace==='home' && platform!=='naver')throw Error('홈판전용 포스팅은 네이버 블로그 글쓰기 탭을 연결해주세요.');
   if (!platform) throw Error('네이버 블로그·카페 또는 티스토리의 새 글쓰기창을 열어주세요.');
   const results = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true }, func: editorBridge, args: ['probe', platform]
@@ -64,12 +65,12 @@ export async function connectEditor(windowId, tabId) {
     url: tab.url, frameId: matches[0].frameId, documentId: matches[0].documentId,
     token: matches[0].result.token, invalid: false
   };
-  await chrome.storage.session.set({ [connectionKey(windowId)]: connection, [transferKey(windowId)]: null });
+  await chrome.storage.session.set({ [connectionKey(windowId, workspace)]: connection, [transferKey(windowId, workspace)]: null });
   return connection;
 }
 
-export async function disconnectEditor(windowId) {
-  await chrome.storage.session.remove([connectionKey(windowId), transferKey(windowId)]);
+export async function disconnectEditor(windowId, workspace) {
+  await chrome.storage.session.remove([connectionKey(windowId, workspace), transferKey(windowId, workspace)]);
 }
 
 async function invoke(connection, mode, payload) {
@@ -81,8 +82,8 @@ async function invoke(connection, mode, payload) {
   return results[0].result;
 }
 
-async function getConnected(windowId) {
-  const connection = await connectionFor(windowId);
+async function getConnected(windowId, workspace) {
+  const connection = await connectionFor(windowId, workspace);
   if (!connection || connection.invalid) throw Error(connection?.reason || '현재 탭 연결을 눌러주세요.');
   const tab = await chrome.tabs.get(connection.tabId).catch(() => null);
   const stale = async reason => {
@@ -111,8 +112,8 @@ export async function insertGalleryPhoto(windowId,image,dropNonce, sender){
   } finally {activeTransfers.delete(windowId);}
 }
 
-export async function focusConnected(windowId) {
-  const { connection } = await getConnected(windowId);
+export async function focusConnected(windowId, workspace) {
+  const { connection } = await getConnected(windowId, workspace);
   await chrome.tabs.update(connection.tabId, { active: true });
   await chrome.windows.update(connection.windowId, { focused: true });
 }
@@ -123,7 +124,7 @@ export async function invalidateEditor(tabId, reason) {
   for (const [key, value] of Object.entries(values)) {
     if (key.startsWith('connection:') && value?.tabId === tabId && !value.invalid) {
       updates[key] = { ...value, invalid: true, reason };
-      const statusKey = transferKey(value.windowId);
+      const statusKey = 'transfer:' + key.slice('connection:'.length);
       const transfer = values[statusKey];
       if (transfer && ['running', 'retryable'].includes(transfer.status)) {
         updates[statusKey] = { ...transfer, status: 'review', message: reason };
@@ -151,7 +152,7 @@ function boundary(block, last) {
   return { type, needle };
 }
 
-export function buildTransferPlan(draft, form, photos, platform) {
+export function buildTransferPlan(draft, form, photos, platform, inlinePhotos = false) {
   const sourceBlocks = blocksOf(draft).filter(block => textOfBlock(block).trim());
   const divider = block => block.type==='paragraph' && /^-{3,}$/.test(block.text.trim());
   const blocks = sourceBlocks.filter(block => !divider(block));
@@ -169,7 +170,7 @@ export function buildTransferPlan(draft, form, photos, platform) {
     textOffset += textOfBlock(block).normalize('NFC').replace(/[\s\u200b-\u200d\ufeff\u00ad\u2022\u2060]/gu,'').length;
     return textOffset;
   }) : [];
-  const placed = photoPlacements(photos, sourceBlocks, platform).map(image => {
+  const placed = photoPlacements(photos, sourceBlocks, platform, inlinePhotos).map(image => {
     const sourceIndex = sourceBlocks.findIndex(block=>block.id===image.anchor);
     if (sourceIndex >= 0 && divider(sourceBlocks[sourceIndex])) {
       const previous = sourceBlocks.slice(0,sourceIndex).findLast(block=>!divider(block));
@@ -180,10 +181,12 @@ export function buildTransferPlan(draft, form, photos, platform) {
     if (platform === 'tistory') return {...image, textOffset: offsets[index] ?? 0};
     return naver ? image : { ...image, left: boundary(blocks[index], true), right: boundary(blocks[index + 1] || tagBlock, false) };
   });
-  const title = draft.title?.trim();
+  const title = publicationTitle(draft, form, platform);
   if (!title || !blocks.length) throw Error('제목과 본문을 먼저 작성해주세요.');
   const accent = /^#[0-9a-f]{6}$/i.test(form.accent) ? form.accent : DEFAULT_ACCENT;
-  const steps = [...blocks, ...(tagBlock ? [tagBlock] : []), ...(related ? [related] : [])].map((block,index,list) => {
+  const disclosures = naver ? disclosureBlocks(form,true) : [];
+  const bodyBlocks = [...disclosures,...blocks];
+  const steps = [...bodyBlocks, ...(tagBlock ? [tagBlock] : []), ...(related ? [related] : [])].map((block,index,list) => {
     const html = renderBlock(block, block === related ? '#e66a00' : accent, false, platform !== 'tistory');
     return {
       text: textOfBlock(block),
@@ -199,17 +202,18 @@ export function buildTransferPlan(draft, form, photos, platform) {
     images.push(photo);
   }
   if (naver) {
+    disclosures.forEach((_,textIndex)=>sequence.push({textIndex}));
     placed.filter(photo => photo.anchor === '').forEach(addPhoto);
     for (const [index, block] of blocks.entries()) {
-      sequence.push({textIndex: index});
+      sequence.push({textIndex: index + disclosures.length});
       placed.filter(photo => photo.anchor === block.id).forEach(addPhoto);
     }
-    for (let i=blocks.length;i<steps.length;i++) sequence.push({textIndex:i});
+    for (let i=bodyBlocks.length;i<steps.length;i++) sequence.push({textIndex:i});
   } else {
     placed.forEach(addPhoto);
   }
   return { title, plainText: steps.map(step => step.text).join(platform === 'tistory' ? '\n\n' : '\n'), html: steps.map(step => step.html).join(''),
-    blocks: blocks.map(block => boundary(block, true)), images, steps, sequence, accent, tagCount:tags.length };
+    blocks: bodyBlocks.map(block => boundary(block, true)), images, steps, sequence, accent, tagCount:tags.length };
 }
 
 async function hash(plan) {
@@ -253,15 +257,15 @@ export async function sendDraft(windowId, state, retry = false, report = async (
   }
 }
 
-async function runTransfer(windowId, { draft, form, images }, retry, report, includeDiffText, restart) {
-  const previous = retry || restart ? await transferFor(windowId) : null;
+async function runTransfer(windowId, { draft, form, images, inlinePhotos, workspace }, retry, report, includeDiffText, restart) {
+  const previous = retry || restart ? await transferFor(windowId, workspace) : null;
   const id = retry && previous?.id || crypto.randomUUID();
   const record = (event, details) => report(event,{operationId:id, retry, ...details}).catch(()=>{});
   await record('전송 연결 확인 시작',{stage:'probe-editor',source:'transfer.getConnected'});
   let connection;
   let probe;
   try {
-    ({connection,probe} = await getConnected(windowId));
+    ({connection,probe} = await getConnected(windowId, workspace));
   } catch (error) {
     await record('전송 연결 확인 실패',{stage:'probe-editor',code:'TRANSFER_EDITOR_UNAVAILABLE',source:'transfer.getConnected'});
     throw error;
@@ -276,14 +280,14 @@ async function runTransfer(windowId, { draft, form, images }, retry, report, inc
   }
   let plan;
   try {
-    plan = buildTransferPlan(draft, form, photos, connection.platform);
+    plan = buildTransferPlan(draft, form, photos, connection.platform, inlinePhotos);
   } catch (error) {
     await record('전송 계획 확인 실패',{...target,stage:'plan',source:'transfer.buildTransferPlan',
       code:'TRANSFER_PLAN_INVALID',expectedPhotos:photos.length});
     throw error;
   }
   const fingerprint = await hash(plan);
-  const key = transferKey(windowId);
+  const key = transferKey(windowId, workspace);
   if (restart && (!['review','retryable','blocked'].includes(previous?.status) || previous.draftId !== draft.id
     || previous.documentId !== connection.documentId)) throw Error('해당 초안의 중단된 글쓰기창에서 다시 입력을 사용해주세요.');
   if (restart && (probe.bodyOccupied || (probe.title && probe.title !== plan.title.replace(/\s+/g,' ').trim()))) {
@@ -293,7 +297,7 @@ async function runTransfer(windowId, { draft, form, images }, retry, report, inc
     await record('전송 계획 확인 실패',{...target,stage:'plan',source:'transfer.runTransfer',code:'EDITOR_OCCUPIED'});
     throw Error('편집기에 기존 글·사진이 있습니다. 새 빈 글쓰기창에 연결해주세요.');
   }
-  if (retry && (previous?.status !== 'retryable' || previous.fingerprint !== fingerprint || previous.documentId !== connection.documentId)) {
+  if (retry && (previous?.status !== 'retryable' || previous.draftId !== draft.id || previous.fingerprint !== fingerprint || previous.documentId !== connection.documentId)) {
     await record('이어넣기 확인 실패',{...target,stage:'resume',source:'transfer.runTransfer',code:'RESUME_PLAN_CHANGED'});
     throw Error('초안이나 편집기가 바뀌었습니다. 현재 편집기를 확인해주세요.');
   }
@@ -368,7 +372,7 @@ async function runTransfer(windowId, { draft, form, images }, retry, report, inc
       await update({stepLabel: label, message: progressMessage(progress, `${label} 입력 중`)});
       failedStage = 'recheck-editor';
       await record('입력 구역 시작',{...target,...stepContext,stage:failedStage,source:'transfer.runTransfer'});
-      await getConnected(windowId);
+      await getConnected(windowId, workspace);
       const started = performance.now();
       failedStage = textIndex !== undefined ? 'append' : 'photo';
       if (textIndex !== undefined) {
@@ -417,7 +421,7 @@ async function runTransfer(windowId, { draft, form, images }, retry, report, inc
       expectedPhotos:plan.images.length,verifiedPhotos:progress.completed,loadedPhotosAtLastPhoto:progress.loadedPhotos ?? 0,expectedTags:plan.tagCount,
       verifiedTags:progress.textDone > plan.blocks.length ? plan.tagCount : 0,formatWarnings:progress.formatWarnings});
   } catch (error) {
-    const checked = await checkResume(await connectionFor(windowId), progress);
+    const checked = await checkResume(await connectionFor(windowId, workspace), progress);
     const confirmed = checked?.cursor > progress.cursor ? confirmedStep(plan, progress, progress.cursor, checked.lastResult) : {};
     await record('전송 실행 오류',{...target,...stepContext,stage:failedStage,code:'TRANSFER_EXECUTION_ERROR',
       source:'transfer.runTransfer',status:checked ? 'retryable' : 'review'});

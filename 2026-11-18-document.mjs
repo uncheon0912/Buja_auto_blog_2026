@@ -65,7 +65,7 @@ export function normalizeContent(raw) {
       return [{ id, type, text: plain(value.text, 250), items }];
     }
     return [{
-      id, type, text: type === 'heading' ? shortHeading(value.text) : plain(value.text),
+      id, type, text: id === 'editorial-source-title' ? scalar(value.text, 8000) : type === 'heading' ? shortHeading(value.text) : plain(value.text),
       ...(type === 'heading' ? { level: value.level === 3 ? 3 : 2 } : {}),
       ...(type === 'callout' ? { title: plain(value.title, 250), variant: ['tip','summary','warning'].includes(value.variant) ? value.variant : 'summary' } : {})
     }];
@@ -159,8 +159,8 @@ export function fixedPhotoPosition(image) {
   return image.placement === 'fixed' || (image.placement !== 'auto' && Boolean(image.afterBlockId || image.afterParagraph > 0));
 }
 
-export function photoPlacements(images, blocks, platform) {
-  if (platform !== 'naver' || !images.length) return orderedImages(images, blocks);
+export function photoPlacements(images, blocks, platform, inlinePhotos = false) {
+  if (inlinePhotos || platform !== 'naver' || !images.length) return orderedImages(images, blocks);
   const thumbnail = images.find(image => image.thumbnail) || images[0];
   const bodyPhotos = images.filter(image => image.id !== thumbnail.id).map(image => {
     const fixed = fixedPhotoPosition(image);

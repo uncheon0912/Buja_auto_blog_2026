@@ -11,5 +11,6 @@ export function platformOf(value) {
   return '';
 }
 
-export const connectionKey = windowId => 'connection:' + windowId;
-export const transferKey = windowId => 'transfer:' + windowId;
+const workspaceWindow = (windowId,workspace) => (workspace==='home'?'home:':'')+windowId;
+export const connectionKey = (windowId,workspace) => 'connection:' + workspaceWindow(windowId,workspace);
+export const transferKey = (windowId,workspace) => 'transfer:' + workspaceWindow(windowId,workspace);

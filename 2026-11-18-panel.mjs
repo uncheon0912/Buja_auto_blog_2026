@@ -1,13 +1,18 @@
-import {VERSION,DEFAULT_ACCENT,busy,choices,formOf,draftOf,parseDraft,htmlOf,articlePrompt,imagePrompt,backupOf,imageTypeRatios,seriesNames} from './2026-11-18-core.mjs';
+import {VERSION,DEFAULT_ACCENT,busy,choices,formOf,draftOf,parseDraft,htmlOf,articlePrompt,sameDraftSubject,imagePrompt,backupOf,imageTypeRatios,seriesNames} from './2026-11-18-core.mjs';
 import {getBlob,getData} from './2026-11-18-assets.mjs';
 import { blocksOf, fixedPhotoPosition, imageAnchor, photoPlacements, textOfBlock } from './2026-11-18-document.mjs';
 import { connectionKey, transferKey, platformNames } from './2026-11-18-platforms.mjs';
 import './2026-11-18-studio-appearance.mjs';
+import {mountHomePanel} from './2026-11-21-home-panel.mjs';
+import {mountHeartPanel} from './2026-11-23-heart-panel.mjs';
 const $=id=>document.getElementById(id),keys=Object.keys(formOf()).filter(id=>id!=='chat');
 let state=null,timer,pending=false,transferring=false,saves=Promise.resolve();
+let addingReviewPhotos=false;
 let draftProgress;
 let draftProgressTimer;
 let workingContent = [];
+let workingCandidates = [];
+let workingPublishTitle = '';
 let editRevision = 0;
 let savedRevision = 0;
 const previews = new Map();
@@ -43,6 +48,27 @@ const act=async fn=>{try{await fn();}catch(e){
   if (e.code === 'GEMINI_CONNECTION' || e.code?.startsWith('AI_') || e.code === 'DRAFT_RESPONSE') showDraftError(e.message,e.code);
 }};
 const click=(id,fn)=>$(id).addEventListener('click',()=>act(fn));
+let postingMode='general', switchingDraft=false;
+const heartPanel=mountHeartPanel({windowId:panelWindowId,getEditor:()=>postingMode==='home'?state?.homeConnection:state?.connection,act,notice});
+const homePanel=mountHomePanel({api,act,click,getState:()=>state,sync,notice,confirmCleanup:confirmPostCleanup});
+async function showPostingMode(mode) {
+  if(mode!==postingMode) {
+    if(postingMode==='home')await homePanel.flush();
+    else await flush();
+  }
+  postingMode=mode;
+  const home=mode==='home';
+  for (const [id,selected] of [['modeGeneral',!home],['modeHome',home]]) $(id).setAttribute('aria-pressed',String(selected));
+  for (const id of ['generalWorkspace','loadTestDraft','export','import','savePrefs','resetCurrent']) $(id).hidden=home;
+  $('homeWorkspace').hidden=!home;
+  $('notice').hidden=true;
+  homePanel.fill();
+  renderConnection();
+  renderJob();
+  await chrome.storage.local.set({postingMode:mode});
+}
+click('modeGeneral',()=>showPostingMode('general'));
+click('modeHome',()=>showPostingMode('home'));
 for (const key of ['tone','length','articleType','preset','ratio','imageType']) {
   for (const value of choices[key]) {
     const option = document.createElement('option');
@@ -54,6 +80,10 @@ for (const key of ['tone','length','articleType','preset','ratio','imageType']) 
 }
 function renderRatioDefault() {
   const ratio = imageTypeRatios[$('imageType').value];
+  if ($('imageType').value === '건강포스팅' || state?.draft?.imageSeriesStyle === '건강포스팅') {
+    $('ratio').options[0].textContent = '썸네일 1:1 · 본문 16:9';
+    return;
+  }
   $('ratio').options[0].textContent = ratio ? `유형 권장 비율 · ${ratio}` : '기본값 유지';
 }
 const radios=[...document.querySelectorAll('input[name="series"]')];
@@ -63,7 +93,7 @@ for(const radio of radios) radio.onchange=()=>{
 };
 $('imageType').addEventListener('input',renderRatioDefault);
 const getForm=()=>formOf(Object.fromEntries(keys.map(k=>[k,$(k).type==='checkbox'?$(k).checked:$(k).value])));
-const getDraft=()=>draftOf({...state?.draft,thumbnailText:state?.draft?.title===$('draftTitle').value?state.draft.thumbnailText:'',title:$('draftTitle').value,summary:$('summary').value,hashtags:$('hashtags').value.split(/\s+/).filter(Boolean),body:$('draftBody').value,content:workingContent});
+const getDraft=()=>draftOf({...state?.draft,publishTitle:workingPublishTitle,titleCandidates:workingCandidates,thumbnailText:state?.draft?.title===$('draftTitle').value?state.draft.thumbnailText:'',title:$('draftTitle').value,summary:$('summary').value,hashtags:$('hashtags').value.split(/\s+/).filter(Boolean),body:$('draftBody').value,content:workingContent});
 function fillForm(f){f=formOf(f);for(const k of keys){if($(k).type==='checkbox')$(k).checked=!!f[k];else $(k).value=f[k];}sourceView();renderRatioDefault();}
 function fillDraft(d) {
   $('draftTitle').value = d.title;
@@ -71,8 +101,44 @@ function fillDraft(d) {
   $('summary').value = d.summary;
   $('hashtags').value = d.hashtags.join(' ');
   workingContent = structuredClone(d.content || []);
+  workingPublishTitle=d.publishTitle || '';
+  workingCandidates=(d.titleCandidates || []).map((value,index)=>
+    workingContent.find(block=>block.id==='editorial-candidate-'+index)?.text ?? value);
+  renderTitleChoices();
   renderBlockFields();
   renderPreview();
+}
+function renderTitleChoices() {
+  const list=$('titleCandidateList');
+  $('titleChoices').hidden=!workingCandidates.length;
+  list.replaceChildren();
+  workingCandidates.forEach((value,index)=>{
+    const row=document.createElement('div');
+    row.className='title-candidate';
+    const input=document.createElement('input');
+    input.type='text';
+    input.maxLength=1000;
+    input.value=value;
+    input.setAttribute('aria-label','후킹 제목 '+(index+1));
+    const apply=document.createElement('button');
+    apply.type='button';
+    apply.textContent='제목으로 적용';
+    apply.addEventListener('click',()=>act(async()=>{
+      const title=input.value.trim();
+      if(!title)throw Error('적용할 제목을 입력해주세요.');
+      workingCandidates[index]=title;
+      const block=workingContent.find(item=>item.id==='editorial-candidate-'+index);
+      if(block)block.text=title;
+      $('draftTitle').value=title;
+      workingPublishTitle=title;
+      $('draftBody').value=getDraft().body;
+      changedDraft();
+      await flush();
+      notice('제목을 적용했습니다.');
+    }));
+    row.append(input,apply);
+    list.append(row);
+  });
 }
 function renderBlockFields() {
   const fields = $('blockFields');
@@ -82,6 +148,7 @@ function renderBlockFields() {
   document.querySelector('label[for="draftBody"]').hidden = !!workingContent.length;
   const labels = {paragraph:'문단',heading:'소제목',blockquote:'인용',callout:'강조',list:'목록','ordered-list':'순서 목록',checklist:'체크리스트',faq:'FAQ'};
   for (const [index, block] of workingContent.entries()) {
+    if (/^editorial-candidate-\d+$/.test(block.id)) continue;
     const group = document.createElement('fieldset');
     const legend = document.createElement('legend');
     legend.textContent = (index + 1) + '. ' + labels[block.type];
@@ -115,7 +182,15 @@ function renderBlockFields() {
   }
 }
 function sourceView(){
+ const photoMode=$('mode').value==='photo';
+ if(photoMode)$('useArticleReference').checked=false;
+ $('useArticleReference').disabled=photoMode || $('generate').disabled;
+ $('referenceFile').multiple=photoMode;
+ $('referenceFileLabel').textContent=photoMode?'참고 이미지 선택 (후기사진넣기)':'참고 이미지 선택';
+ $('reviewPhotosHint').hidden=$('reviewNotesHint').hidden=!photoMode;
+ $('notes').placeholder=photoMode?'어떤 후기인지 적고 직접 겪은 일을 알려주세요. 예: 맛집 포스팅. 방문해서 주문한 메뉴와 느낀 점':'직접 경험한 사실, 꼭 담을 내용, 피할 표현';
  const articleOnly = $('useArticleReference').checked;
+ $('adBrand').disabled = $('adOther').disabled || !$('adOther').checked;
  for (const id of ['source','topic','audience','keywords','notes']) $(id).disabled = articleOnly;
  $('searchBox').hidden = articleOnly || $('source').value === 'direct';
 }
@@ -147,7 +222,13 @@ function renderPreview() {
 }
 function renderDraftProgress() {
   const job = state?.job;
-  if (job?.kind === 'article' && (draftProgress?.jobId === job.id
+  if ((postingMode==='home')!==Boolean(job?.home) && (job || postingMode==='home')) {
+    $('draftProgress').hidden=true;
+    clearInterval(draftProgressTimer);
+    draftProgressTimer=undefined;
+    return;
+  }
+  if (job?.kind === 'article' && !job.threadsTab && (draftProgress?.jobId === job.id
     || (busy(job) && draftProgress?.previousId !== job.id)
     || (draftProgress?.status === 'connecting' && draftProgress.previousId !== job.id)
     || !draftProgress)) {
@@ -194,44 +275,60 @@ function renderDraftProgress() {
   }
 }
 
-function renderJob(){renderDraftProgress();const running=pending||draftProgress?.status==='connecting'||busy(state?.job)||transferring;for(const id of ['generate','revise','generateImages','applyManual','draftTitle','draftBody','summary','hashtags','photoFiles','referenceFile','import','clearImages','clearDraft','loadTestDraft','resetCurrent','purgeHistory'])$(id).disabled=!!running;for(const e of document.querySelectorAll('#gallery button,#gallery input,#gallery textarea'))e.disabled=!!running;
- for(const field of document.querySelectorAll('#blockFields textarea,#gallery select')) field.disabled=running||transferring;
+function renderJob(){renderDraftProgress();const running=addingReviewPhotos||switchingDraft||pending||draftProgress?.status==='connecting'||busy(state?.job)||transferring;for(const id of ['generate','revise','generateImages','applyManual','draftTitle','draftBody','summary','hashtags','photoFiles','referenceFile','import','clearImages','clearDraft','loadTestDraft','resetCurrent','purgeHistory','draftSlot1','draftSlot2','hideImageNumber','clearArticleReference','articleTitle','articleBody','articleSource','useArticleReference','adCoupang','adNaver','adOther'])$(id).disabled=!!running;
+ $('adBrand').disabled=!!running || !$('adOther').checked;
+ $('useArticleReference').disabled=!!running || $('mode').value==='photo';
+ $('mode').disabled=!!running;for(const e of document.querySelectorAll('#gallery button,#gallery input,#gallery textarea'))e.disabled=!!running;
+ for(const field of document.querySelectorAll('#blockFields textarea,#gallery select,#titleCandidateList input,#titleCandidateList button')) field.disabled=running||transferring;
  const imageJob=state?.job?.kind==='image';
  $('stopImages').hidden=!imageJob || !busy(state.job);
  $('resumeImages').hidden=busy(state?.job) || state?.remainingImages?.draftId!==state?.draft?.id || !state?.remainingImages?.items?.length;
  $('imageFeedback').textContent=imageJob && ['error','cancelled'].includes(state.job.status) ? state.job.error || '확장의 수집과 대기열을 중지했습니다. 사이트의 생성 상태는 열린 창에서 확인하세요.' : '';
- $('recoverComposer').hidden=!(state?.job?.kind==='article' && state.job.status==='error' && state.job.blockedComposerDigest);
+ $('recoverComposer').hidden=!(state?.job?.kind==='article' && !state.job.home && !state.job.threadsTab && state.job.status==='error' && state.job.blockedComposerDigest);
  $('recoverComposer').disabled=!!running;
- $('cancel').hidden=!busy(state?.job);const j=state?.job;
+ $('cancel').hidden=!busy(state?.job);const j=state?.job?.home ? null : state?.job;
  $('jobState').textContent=j?.status==='running'?`${j.kind==='image'?'이미지 응답을 기다립니다.':'초안 진행 단계는 상단에서 확인할 수 있습니다.'}${state.imageQueue.length?` 남은 이미지 ${state.imageQueue.length}장.`:''}`:pending||j?.status==='preparing'?'AI 탭을 준비하고 입력창을 확인하는 중입니다.':j?.status==='error'?j.error:j?.status==='cancelled'?'수집을 중단했습니다. AI 자체 생성은 해당 화면에서 중지할 수 있습니다.':j?.status==='done'?'결과를 가져왔습니다. 내용을 확인해주세요.':'주제와 조건을 입력하면 시작할 수 있습니다.';
- $('referenceName').textContent=state?.reference?`참고 사진: ${state.reference.name}`:'선택된 참고 사진 없음';
+ const reviewNames=$('mode').value==='photo' ? state?.images.filter(image=>image.draftId===state.draft.id && image.reviewPhoto).map(image=>image.name) : null;
+ $('referenceName').textContent=reviewNames ? (reviewNames.length?'후기 사진 순서 · '+reviewNames.join(' → '):'선택된 후기 사진 없음') : state?.reference ? '참고 사진: '+state.reference.name : '선택된 참고 사진 없음';
  const customPrompt = $('preferImagePrompt').checked;
  $('preferImagePrompt').disabled = !!running;
  const storedStyle = state?.draft?.imageSeriesStyle;
- const seriesStyle = seriesNames.includes(storedStyle) ? storedStyle : '';
- for(const radio of radios){radio.checked=radio.value===(seriesStyle || $('imageType').value);radio.disabled=Boolean(running || seriesStyle || customPrompt)}
+ const chosenStyle = $('imageType').value;
+ const seriesStyle = chosenStyle !== '건강포스팅' && seriesNames.includes(storedStyle) ? storedStyle : '';
+ const health = (seriesStyle || chosenStyle) === '건강포스팅';
+ for(const radio of radios){radio.checked=radio.value===(seriesStyle || $('imageType').value);radio.disabled=Boolean(running || seriesStyle || (health && storedStyle) || customPrompt)}
  $('generateImages').textContent=state?.job?.kind==='image' && busy(state.job) ? `이미지 생성 중 · ${state.job.photoIndex}/${state.job.batchCount}장`:'이미지 생성';
  $('imageType').disabled = !!running || !!seriesStyle || customPrompt;
- $('imageSeriesStyle').textContent = customPrompt ? '사용자 프롬프트 우선 적용' : seriesStyle ? `이 글의 이미지 스타일 · ${seriesStyle}` : '선택한 스타일을 이 글의 모든 생성 이미지에 적용합니다.';
+ $('draftSlot1').setAttribute('aria-pressed',String(state?.draftSlot!==2));
+ $('draftSlot2').setAttribute('aria-pressed',String(state?.draftSlot===2));
+ homePanel.render();
+ $('imageSeriesStyle').textContent = customPrompt && health ? '건강포스팅의 해부학 구성을 유지하며 사용자 연출을 반영합니다.' : customPrompt ? '사용자 프롬프트 우선 적용' : seriesStyle ? `이 글의 이미지 스타일 · ${seriesStyle}` : '선택한 스타일을 이 글의 모든 생성 이미지에 적용합니다.';
 }
 function renderConnection() {
-  const connection = state?.connection;
+  heartPanel.refresh();
+  const connection = postingMode==='home' ? state?.homeConnection : state?.connection;
   const connected = Boolean(connection && !connection.invalid);
   for (const id of ['connectTop','connectBottom','helpConnect']) {
     const button = $(id);
     button.classList.toggle('is-connected', connected);
-    button.textContent = connected ? '✓ 연결됨' : id === 'connectTop' ? '① 현재 탭 연결' : '① 현재 탭 연결하기';
+    button.textContent = connected ? '✓ 연결됨 · ' + ({naver:'네이버',cafe:'네이버 카페',tistory:'티스토리'}[connection.platform] || connection.platformName)
+      : id === 'connectTop' ? '① 현재 탭 연결' : '① 현재 탭 연결하기';
+    if (connected) button.dataset.platform=connection.platform;
+    else delete button.dataset.platform;
     button.title = connected ? '현재 선택한 글쓰기 탭에 다시 연결' : '';
   }
   $('connectionBadge').textContent = connected ? '연결됨 · ' + connection.platformName : '연결 전';
   $('connectionBadge').classList.toggle('invalid', !!connection?.invalid);
+  if (connected) $('connectionBadge').dataset.platform=connection.platform;
+  else delete $('connectionBadge').dataset.platform;
+  $('loadTestDraft').classList.toggle('has-editor',connected);
   const message = connected ? (connection.title || connection.platformName) + ' · ' + new URL(connection.url).hostname
     : connection?.reason || '옆에 새 글쓰기 화면을 열고 현재 탭을 연결하세요.';
   $('connectionText').textContent = message;
   $('targetText').textContent = message;
-  $('focusConnected').disabled = !connected;
   $('disconnect').disabled = !connection;
   renderTransfer();
+  homePanel.render();
 }
 
 function renderTransfer(photoCount = state?.images.filter(image => image.draftId === state.draft.id).length || 0) {
@@ -283,10 +380,11 @@ function diagnosticReport() {
   ...(entries.length ? [] : ['아직 상세 진단 기록이 없습니다.'])].join('\n');
 }
 async function sync(fill=false){const next=await api('STATE');const {job}=await chrome.storage.local.get('job');state={...next,job:job??next.job};if(fill){fillForm(state.form);fillDraft(state.draft);$('repo').value=state.settings.repo;}renderConnection();renderJob();renderHistory();renderLogs();await renderGallery();renderPreview();}
-function persist(){if(!state)return Promise.resolve();const revision=editRevision,form=getForm(),draft=busy(state.job)||pending?null:getDraft();const next=saves.catch(()=>{}).then(()=>api('SAVE',{form,...(draft?{draft}:{})}));saves=next;return next.then(()=>{savedRevision=Math.max(revision,savedRevision);$('saveState').textContent='현재 입력과 초안을 자동 저장했습니다.';},e=>{$('saveState').textContent='저장 실패: '+e.message;throw e;});}
+function persist(){if(!state)return Promise.resolve();const revision=editRevision,slot=state.draftSlot,form=getForm(),draft=busy(state.job)||pending?null:getDraft();const next=saves.catch(()=>{}).then(()=>api('SAVE',{slot,form,...(draft?{draft}:{})}));saves=next;return next.then(()=>{savedRevision=Math.max(revision,savedRevision);$('saveState').textContent='현재 입력과 초안을 자동 저장했습니다.';},e=>{$('saveState').textContent='저장 실패: '+e.message;throw e;});}
 async function flush(){clearTimeout(timer);await persist();}
 function changedDraft(){editRevision++;sourceView();renderPreview();clearTimeout(timer);$('saveState').textContent='저장 중…';timer=setTimeout(()=>act(persist),450);}
 $('preferImagePrompt').addEventListener('input',renderJob);
+$('draftTitle').addEventListener('input',()=>{workingPublishTitle=$('draftTitle').value;});
 for(const id of [...keys,'draftTitle','draftBody','summary','hashtags'])$(id).addEventListener('input',changedDraft);
 async function renderGallery(){
  const gallery=$('gallery');
@@ -294,7 +392,11 @@ async function renderGallery(){
  const expanded=new Set([...gallery.querySelectorAll('.image-card-details[open]')]
   .map(details=>details.closest('.image-card').dataset.imageId));
  galleryObserver.disconnect();
- const available=new Set(state.images.map(image=>image.id));
+ const activeIds = new Set(state.images.map(image=>image.id));
+ const firstDraftGallery = state.draftSlot === 2
+  ? (state.inactiveDraft?.images || []).filter(image=>!activeIds.has(image.id)) : [];
+ const firstDraftIds = new Set(firstDraftGallery.map(image=>image.id));
+ const available=new Set([...activeIds,...firstDraftIds]);
  if(state.job?.replacement)available.add(state.job.replacement.id);
  for(const [id,preview] of previews){
   if(available.has(id))continue;
@@ -302,7 +404,7 @@ async function renderGallery(){
   void preview.then(url=>URL.revokeObjectURL(url),()=>{});
  }
  gallery.replaceChildren();
- if(!state.images.length){
+ if(!state.images.length && !firstDraftGallery.length){
   const empty=document.createElement('p');empty.className='hint gallery-empty';
   empty.textContent='사진 파일을 추가하거나 AI 이미지를 생성해주세요.';
   gallery.append(empty);return;
@@ -312,16 +414,17 @@ async function renderGallery(){
  const current = state.images.filter(image => image.draftId === state.draft.id);
  const thumbnail = naver ? photoPlacements(current, blocks, 'naver')[0] : current.find(image => image.thumbnail);
  const photos = [...(thumbnail ? [thumbnail] : []), ...current.filter(image => image.id !== thumbnail?.id),
-  ...state.images.filter(image => image.draftId !== state.draft.id)];
+  ...state.images.filter(image => image.draftId !== state.draft.id), ...firstDraftGallery];
  for(const image of photos){
+ const fromFirstDraft = firstDraftIds.has(image.id);
  const isThumbnail = thumbnail?.id === image.id;
  const card=document.createElement('article');card.className='image-card';card.dataset.imageId=image.id;
  const img=document.createElement('img');img.alt=image.alt||image.caption||image.name;img.loading='lazy';img.decoding='async';
  img.dataset.previewId=image.id;
- img.draggable=true;
- img.title='연결된 글쓰기창의 본문으로 끌어 놓으세요.';
+ img.draggable=!fromFirstDraft;
+ img.title=fromFirstDraft?'초안 1에 보관된 사진':'연결된 글쓰기창의 본문으로 끌어 놓으세요.';
  img.addEventListener('dragstart',event=>{
-  if(!state.connection || state.connection.invalid || busy(state.job) || !event.dataTransfer){
+  if(fromFirstDraft || !state.connection || state.connection.invalid || busy(state.job) || !event.dataTransfer){
    event.preventDefault();
    notice('먼저 현재 글쓰기 탭을 연결해주세요.',true);
    return;
@@ -338,8 +441,14 @@ async function renderGallery(){
  const meta=document.createElement('p');meta.className='image-card-meta';
  meta.textContent=[isThumbnail?'썸네일':'',image.overlaySource==='gemini'?'한글 문구 요청':image.overlayText?'기존 한글 문구':'',
   image.source==='gemini'?'AI 생성':'내 사진',
-  image.draftId===state.draft.id?'':'이전 초안 · 전송 제외'].filter(Boolean).join(' · ');
+  fromFirstDraft?'초안 1 갤러리':image.draftId===state.draft.id?'':'이전 초안 · 전송 제외'].filter(Boolean).join(' · ');
  content.append(title,meta);
+ if(fromFirstDraft){
+  card.append(img,content);
+  gallery.append(card);
+  galleryObserver.observe(img);
+  continue;
+ }
  if(image.prompt?.trim()){
   const excerpt=document.createElement('p');excerpt.className='image-card-prompt';excerpt.textContent=image.prompt;
   content.append(excerpt);
@@ -419,28 +528,53 @@ async function renderGallery(){
    content.append(preview,controls);
  }
  if(image.draftId!==state.draft.id)button('현재 초안에 사용',()=>save(true));
- const remove=button('제거',async()=>{if(!confirm('갤러리에서 제거할까요? History에서 원본을 복원할 수 있습니다.'))return;await api('REMOVE_IMAGE',{id:image.id});await sync();});
+ const remove=button('삭제',async()=>{
+   if(!await confirmPostCleanup('갤러리 사진 삭제','선택한 사진을 현재 갤러리에서 삭제합니다. History에서 복원할 수 있습니다.'))return;
+   await api('REMOVE_IMAGE',{id:image.id});
+   await sync();
+   notice('선택한 사진을 갤러리에서 삭제했습니다.');
+ },quick);
  remove.className='danger';details.append(row);content.append(quick,details);card.append(img,content);gallery.append(card);
  for(const preview of card.querySelectorAll('img[data-preview-id]'))galleryObserver.observe(preview);
  }
  gallery.scrollTop=scrollPosition;renderJob();renderPreview();
 }
-async function upload(file,reference=false,replaceId=null){if(!file)return;if(file.size>8*1024*1024)throw Error('장당 8MB 이하 사진을 선택해주세요.');const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일 읽기 실패'));r.readAsDataURL(file);});await api('ADD_IMAGE',{data,name:file.name,reference,replaceId});await sync();notice(reference?'참고 사진을 저장했습니다.':'사진을 갤러리에 추가했습니다. 설명과 문단 위치를 설정해주세요.');}
+async function upload(file,reference=false,replaceId=null,reviewPhoto=false){if(!file)return;if(file.size>8*1024*1024)throw Error('장당 8MB 이하 사진을 선택해주세요.');const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일 읽기 실패'));r.readAsDataURL(file);});await api('ADD_IMAGE',{data,name:file.name,reference,replaceId,reviewPhoto});await sync();notice(reference?'참고 사진을 저장했습니다.':'사진을 갤러리에 추가했습니다. 설명과 문단 위치를 설정해주세요.');}
 $('photoFiles').addEventListener('change',()=>act(async()=>{await flush();for(const file of $('photoFiles').files)await upload(file);$('photoFiles').value='';}));
-$('referenceFile').addEventListener('change',()=>act(async()=>{await upload($('referenceFile').files[0],true);$('referenceFile').value='';}));
+$('referenceFile').addEventListener('change',()=>act(async()=>{
+ const files=[...$('referenceFile').files];
+ $('referenceFile').value='';
+ if(!files.length || addingReviewPhotos)return;
+ if($('mode').value!=='photo'){await upload(files[0],true);return;}
+ const current=state.images.filter(image=>image.draftId===state.draft.id);
+ if(current.length+files.length>10)throw Error('현재 초안 사진은 10장까지 추가할 수 있습니다.');
+ if(files.some(file=>file.size>8*1024*1024))throw Error('장당 8MB 이하의 후기 사진을 선택해주세요.');
+ addingReviewPhotos=true;
+ renderJob();
+ try {
+  await flush();
+  for(const file of files)await upload(file,false,null,true);
+ } finally {
+  addingReviewPhotos=false;
+  renderJob();
+ }
+ if(!$('notes').value.trim()){notice('후기 사진을 저장했습니다. 추가 요청사항 · 실제 경험을 입력하고 초안 작성을 누르세요.');return;}
+ await generate();
+}));
 async function connect(){
  const [tab]=await chrome.tabs.query({active:true,windowId:panelWindowId});
- if(!tab?.id) throw Error('이 창에서 글쓰기 탭을 먼저 선택해주세요.');
- const c=await api('CONNECT',{tabId:tab.id});
+ if(!tab?.id) throw Error('이 창에서 연결하려는 네이버 또는 글쓰기 탭을 선택해주세요.');
+ if(await heartPanel.connectFeed(tab))return;
+ const c=await api('CONNECT',{tabId:tab.id,workspace:postingMode});
  await sync();
  notice(c.platformName+' 글쓰기창을 연결했습니다.');
 }
 for(const id of ['connectTop','connectBottom','helpConnect'])click(id,connect);
 click('openNaver',()=>api('OPEN_SITE',{platform:'naver'}));
-$('mode').addEventListener('change',async()=>{if($('mode').value==='threads'){ $('mode').value=state.form.mode; await api('OPEN_SITE',{platform:'threads'}); }});
+$('mode').addEventListener('change',async()=>{if($('mode').value==='threads'){ $('mode').value=state.form.mode; await api('OPEN_SITE',{platform:'threads'}); }sourceView();renderJob();});
 click('helpOpenNaver',()=>api('OPEN_SITE',{platform:$('platform').value}));
 $('platform').addEventListener('change',()=>{$('helpOpenNaver').textContent=($('platform').value==='threads'?'Threads':platformNames[$('platform').value]||platformNames.naver)+' 열기';});
-click('focusConnected',()=>api('FOCUS_CONNECTED'));click('disconnect',async()=>{await api('DISCONNECT');await sync();});
+click('disconnect',async()=>{await api('DISCONNECT',{workspace:postingMode});await sync();});
 click('installGuide',async()=>{
  $('installVersion').textContent='현재 설치 버전 '+chrome.runtime.getManifest().version;
  const response=await fetch(chrome.runtime.getURL('2026-11-19-설치가이드.txt'));
@@ -452,7 +586,7 @@ click('manageExtensions',()=>chrome.tabs.create({url:'chrome://extensions/'}));
 click('help',()=>$('helpDialog').showModal());for(const id of ['helpDone','closeHelp'])click(id,async()=>{$('helpDialog').close();await api('ONBOARD');});
 $('helpDialog').addEventListener('cancel',()=>{void api('ONBOARD');});
 async function generate(revision='',recoverJobId) {
-  if (!state || pending || draftProgress?.status === 'connecting' || busy(state.job) || transferring) return;
+  if (!state || addingReviewPhotos || pending || draftProgress?.status === 'connecting' || busy(state.job) || transferring) return;
   draftProgress = {status: 'connecting', started: Date.now(), percent: 1, previousId: state.job?.id};
   renderJob();
   try {
@@ -491,17 +625,36 @@ function confirmPostCleanup(heading,message){
 }
 click('resetCurrent',async()=>{
  const draftId=state.draft.id;
- if(!await confirmPostCleanup('현재 포스팅 초기화','저장된 이전 포스팅이 완전히 지워집니다. 현재 초안과 갤러리 사진을 지웁니다.'))return;
+ if(!await confirmPostCleanup('현재 포스팅 초기화','입력한 주제와 현재 초안·갤러리·기사·광고 표시를 비우고 글쓰기 설정을 기본값으로 돌립니다.'))return;
  await flush();
  await api('RESET_CURRENT_POST',{draftId});
+ for(const id of ['revision','manual']) $(id).value='';
+ $('draftEditor').hidden=true;
  await sync(true);
- notice('현재 초안과 갤러리 사진을 초기화했습니다.');
+ notice('현재 초안, 갤러리 사진, 기사 레퍼런스를 초기화했습니다.');
 });
 click('purgeHistory',async()=>{
  if(!await confirmPostCleanup('히스토리 완전삭제','History에 보관한 이전 작업과 사진이 완전히 지워집니다. 삭제 후에는 복원할 수 없습니다.'))return;
  await api('PURGE_HISTORY');
  await sync();
  notice('History에 보관한 작업을 완전히 삭제했습니다.');
+});
+for (const slot of [1,2]) click('draftSlot'+slot,async()=>{
+ if(slot===state.draftSlot || switchingDraft || pending || transferring)return;
+ switchingDraft=true;
+ renderJob();
+ try{
+  await flush();
+  await api('SWITCH_DRAFT',{slot});
+  draftProgress=undefined;
+  $('draftProgress').hidden=true;
+  for(const id of ['revision','manual']) $(id).value='';
+  $('draftEditor').hidden=true;
+  await sync(true);
+ }finally{
+  switchingDraft=false;
+  renderJob();
+ }
 });
 click('loadTestDraft',async()=>{
  if(pending || transferring || busy(state?.job) || state?.transfer?.status==='running')return;
@@ -563,7 +716,13 @@ click('copyHTML',async()=>{
   await navigator.clipboard.write([item]);
   notice('서식을 포함해 복사했습니다. 글쓰기 에디터에 붙여넣으세요.');
 });
-click('copyPrompt',()=>copy(articlePrompt(getForm(),$('revision').value?getDraft():null,$('revision').value,state.images.filter(x=>x.source==='upload'))));
+click('copyPrompt',()=>{
+ const form=getForm();
+ const previous=state.inactiveDraft;
+ return copy(articlePrompt(form,$('revision').value?getDraft():null,$('revision').value,
+  state.images.filter(image=>image.source==='upload' && image.draftId===state.draft.id),
+  sameDraftSubject(form,previous?.form) ? previous.draft : null));
+});
 click('applyManual',async()=>{parseDraft($('manual').value);await flush();await api('APPLY_MANUAL',{text:$('manual').value});await sync(true);notice('붙여넣은 응답을 적용했습니다.');});
 async function transfer(mode='TRANSFER') {
   const button = {TRANSFER:'transfer',RETRY_TRANSFER:'retryTransfer',RESTART_TRANSFER:'restartTransfer'}[mode];
@@ -600,6 +759,7 @@ async function switchView(view) {
 }
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => act(() => switchView(tab.dataset.view))));
 click('draftProgressJump', async () => {
+  if (postingMode==='home'){$('homeSection').focus();return;}
   if ($('view-write').hidden) await switchView('write');
   document.querySelector('.workflow a[href="#draftSection"]').click();
 });
@@ -618,20 +778,28 @@ chrome.storage.onChanged.addListener((changes,area)=>{
     const target=changes[connectionKey(panelWindowId)];
     const transfer=changes[transferKey(panelWindowId)];
     if (target) state.connection=target.newValue;
-    if (transfer) state.transfer=transfer.newValue;
-    if (target || transfer) renderConnection();
+    const homeTarget=changes[connectionKey(panelWindowId,'home')];
+    const homeTransfer=changes[transferKey(panelWindowId,'home')];
+    if (transfer) state.transfer=transfer.newValue?.draftId===state.draft.id ? transfer.newValue : null;
+    if (homeTransfer) state.homeTransfer=homeTransfer.newValue?.draftId===state.home.result?.draft.id ? homeTransfer.newValue : null;
+    if (homeTarget) state.homeConnection=homeTarget.newValue;
+    if (target || transfer || homeTarget || homeTransfer) renderConnection();
     if (target) {
       renderPreview();
       void act(renderGallery);
     }
   }
   if (area !== 'local') return;
-  for (const key of ['job','imageQueue','images','history','logs','reference']) {
+  if (changes.draftSlot) {
+    state.draftSlot=changes.draftSlot.newValue;
+    if(!switchingDraft)void act(()=>sync(true));
+  }
+  for (const key of ['job','imageQueue','images','history','logs','reference','home','inactiveDraft','remainingImages']) {
     if (changes[key]) state[key]=changes[key].newValue;
   }
   if (changes.draft) state.draft=changes.draft.newValue;
   const job = changes.job?.newValue;
-  const generated = job?.kind === 'article' && job.status === 'done';
+  const generated = job?.kind === 'article' && !job.home && !job.threadsTab && job.status === 'done';
   const changedDraft=changes.draft && changes.draft.oldValue?.id!==changes.draft.newValue?.id;
   if(changedDraft && !state.draft.title && !state.draft.body && !state.job){
    clearInterval(draftProgressTimer);draftProgressTimer=undefined;draftProgress=undefined;
@@ -640,7 +808,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if (generated || changedDraft) fillDraft(state.draft);
   renderJob();
   renderConnection();
-  if (changes.images || changes.job?.oldValue?.replacement || job?.replacement || generated || changedDraft) {
+  if (changes.images || changes.inactiveDraft || changes.job?.oldValue?.replacement || job?.replacement || generated || changedDraft) {
     renderPreview();
     void act(renderGallery);
   }
@@ -648,9 +816,15 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if (changes.logs) renderLogs();
   if (job?.status === 'error') {
     notice(job.error,true);
-    if (job.raw) $('manual').value=job.raw;
+    if (job.raw && !job.home && !job.threadsTab) $('manual').value=job.raw;
     if (job.code === 'DRAFT_RESPONSE') showDraftError(job.error,job.code);
   }
 });
 window.addEventListener('pagehide',()=>{clearTimeout(timer);clearInterval(draftProgressTimer);if(editRevision!==savedRevision)void persist().catch(()=>{});galleryObserver.disconnect();for(const pendingURL of previews.values())void pendingURL.then(url=>URL.revokeObjectURL(url),()=>{});previews.clear();});
-await act(async()=>{await api('RESTORE_PREFS');await sync(true);if(!state.onboarded)$('helpDialog').showModal();});
+await act(async()=>{
+ await api('RESTORE_PREFS');
+ await sync(true);
+ const {postingMode:savedMode}=await chrome.storage.local.get('postingMode');
+ await showPostingMode(savedMode==='home'?'home':'general');
+ if(!state.onboarded)$('helpDialog').showModal();
+});

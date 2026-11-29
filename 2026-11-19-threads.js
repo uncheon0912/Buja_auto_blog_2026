@@ -1,4 +1,5 @@
-(() => {
+(async () => {
+  const {blogLink,blogThreadMode,validateThreadPost}=await import(chrome.runtime.getURL('2026-11-23-threads-blog.mjs'));
   const visible = node => node && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
   function createButton() {
     return [...document.querySelectorAll('button,[role="button"],a[href="/create"]')].find(node => {
@@ -15,12 +16,12 @@
   const ui = host.attachShadow({mode:'closed'});
   ui.innerHTML = `<style>
     *{box-sizing:border-box}section{font:15px/1.5 system-ui;color:#eaf5f2;background:#172425;border:1px solid #50726b;border-radius:16px;padding:16px;width:min(360px,94vw);max-height:78vh;overflow:auto;box-shadow:0 8px 30px #0004}
-    button,textarea,select{font:inherit;border:1px solid #64918a;border-radius:8px;padding:8px}button{cursor:pointer;background:#b3ecdc;color:#152921;margin:4px 2px}button:disabled{opacity:.5}label,textarea,select{display:block;width:100%;margin:6px 0}textarea,select{background:#fff;color:#152921}img{width:70px;height:70px;object-fit:cover;margin:3px}[hidden]{display:none!important}
+    button,textarea,select,input{font:inherit;border:1px solid #64918a;border-radius:8px;padding:8px}button{cursor:pointer;background:#b3ecdc;color:#152921;margin:4px 2px}button:disabled{opacity:.5}label,textarea,select,input{display:block;width:100%;margin:6px 0}textarea,select{background:#fff;color:#152921}img{width:70px;height:70px;object-fit:cover;margin:3px}[hidden]{display:none!important}
     section{color-scheme:dark;background:#171719;color:#f4f4f5;border-color:#414145;padding:16px;box-shadow:0 12px 36px #0006}
     #grip{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -16px 14px;padding:10px 16px;background:#202022;border-bottom:1px solid #38383c;cursor:move;touch-action:none;user-select:none}
     #mark{display:grid;place-items:center;width:36px;height:36px;color:#ccc}#mark canvas{width:100%;height:100%}
     #dismiss{margin-left:auto;font-size:22px;line-height:1;padding:6px 10px}
-    label{color:#d8d8db;font-weight:600;margin-top:12px}textarea,select{background:#242427;color:#fafafa;border-color:#55555a;font-weight:400;padding:10px}
+    label{color:#d8d8db;font-weight:600;margin-top:12px}textarea,select,input{background:#242427;color:#fafafa;border-color:#55555a;font-weight:400;padding:10px}
     button{background:#303034;color:#eee;border-color:#505055;transition:background .15s,transform .15s}#draft,#insert,#yes,#images{background:#f4f4f5;color:#181818}
     button:hover:enabled{filter:brightness(1.15);transform:translateY(-1px)}button:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #c4c6ff;outline-offset:2px}
     section[data-folded]{min-height:0;padding:0;overflow:hidden}
@@ -29,7 +30,12 @@
     section[data-folded] button{padding:4px 7px;margin:0}
     @media(prefers-reduced-motion:reduce){button{transition:none}button:hover:enabled{transform:none}}
   </style><section><header id="grip"><span id="mark" aria-hidden="true">◎</span><strong>슈퍼노바 · Threads</strong><button id="resume" type="button" hidden>펼치기</button><button id="dismiss" type="button" aria-label="패널 닫기" title="닫기">×</button></header><div id="offer">이 계정에 올릴 Threads 글을 준비할까요?<br><button id="yes">준비하기</button><button id="later">나중에</button></div>
-  <div id="work" hidden><label>주제와 요청<textarea id="topic" rows="2"></textarea></label><label>이미지 개수<select id="count"></select></label><label id="ratioField" hidden>이미지 비율<select id="ratio"><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="3:4">3:4 (인스타 카드뉴스)</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label><label id="styleField" hidden>이미지 스타일<select id="style"></select></label><button id="draft">게시글과 프롬프트 생성</button><label>게시할 글<textarea rows="4" id="post"></textarea></label><div id="prompts"></div><button id="images" hidden>이미지 생성</button><div id="gallery"></div><button id="insert">Threads 작성창에 넣기</button><button id="fold">접기</button></div><div id="status" role="status"></div></section>`;
+  <div id="work" hidden>
+  <label>작성 방식<select id="draftMode"><option value="general">일반 글</option><option value="blog">블로그 유입형</option></select></label>
+  <label id="topicField">주제와 요청<textarea id="topic" rows="2"></textarea></label>
+  <div id="blogFields" hidden><label>블로그 원문<textarea id="blogSource" rows="5" maxlength="60000"></textarea></label>
+  <button id="loadBlogDraft" type="button">현재 블로그 초안 가져오기</button>
+  <label>첫 댓글용 블로그 주소<input id="blogUrl" type="url" maxlength="4000" placeholder="https://"></label></div><label>이미지 개수<select id="count"></select></label><label id="ratioField" hidden>이미지 비율<select id="ratio"><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="3:4">3:4 (인스타 카드뉴스)</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label><label id="styleField" hidden>이미지 스타일<select id="style"></select></label><button id="draft">게시글과 프롬프트 생성</button><label>게시할 글<textarea rows="5" id="post"></textarea></label><div id="postSize" hidden></div><div id="prompts"></div><button id="images" hidden>이미지 생성</button><div id="gallery"></div><button id="insert">Threads 작성창에 넣기</button><div id="commentTools" hidden><button id="copyFirstComment" type="button">첫 댓글 링크 복사</button><button id="insertFirstComment" type="button">첫 댓글 작성창에 넣기</button></div><button id="fold">접기</button></div><div id="status" role="status"></div></section>`;
   const el = id => ui.getElementById(id);
   const box=ui.querySelector('section');
   const grip=el('grip');
@@ -91,7 +97,7 @@
     el(id).onclick=async()=>{
       if(running)return;
       running=true;
-      const controls=[...ui.querySelectorAll('button,textarea,select')];
+      const controls=[...ui.querySelectorAll('button,textarea,select,input')];
       controls.filter(node=>node.id!=='dismiss').forEach(node=>node.disabled=true);
       try{await fn();}catch(error){status(error.message);}
       finally{running=false;controls.forEach(node=>node.disabled=false);}
@@ -103,7 +109,7 @@
     return response.data;
   }
   async function generate(kind,prompt){
-    const {id}=await request({type:'THREAD_START',kind,style:el('style').value,post:el('post').value,batch,index:files.length,seriesSeed,count:Number(el('count').value),prompt});
+    const {id}=await request({type:'THREAD_START',kind,mode:el('draftMode').value,style:el('style').value,post:el('post').value,batch,index:files.length,seriesSeed,count:Number(el('count').value),prompt});
     for(let i=0;i<380;i++){
       await sleep(1000);
       const result=await request({type:'THREAD_STATUS',id});
@@ -116,12 +122,71 @@
   function resetPrompts(){clearPhotos();el('prompts').replaceChildren();el('images').hidden=true;}
   el('ratio').onchange=clearPhotos;
   el('count').onchange=()=>{el('styleField').hidden=el('ratioField').hidden=!Number(el('count').value);resetPrompts();status('선택한 개수로 초안을 생성하세요.');};
+  let commentDraft=null;
+  function renderBlog(){
+    const active=el('draftMode').value===blogThreadMode;
+    el('topicField').hidden=active;
+    el('blogFields').hidden=!active;
+    el('commentTools').hidden=!active;
+    if(active){
+      const post=el('post').value.trim();
+      const lineCount=post ? post.split(/\r?\n/).filter(line=>line.trim()).length : 0;
+      el('postSize').textContent=[...post].length+'/100자 · '+lineCount+'줄';
+    }
+    el('postSize').hidden=!active;
+  }
+  el('draftMode').onchange=renderBlog;
+  el('post').oninput=renderBlog;
+  renderBlog();
+  action('loadBlogDraft',async()=>{
+    const data=await request({type:'THREAD_BLOG_SOURCE'});
+    el('blogSource').value=data.source;
+    status('현재 블로그 초안의 제목과 본문을 가져왔습니다.');
+  });
+  action('copyFirstComment',async()=>{
+    await navigator.clipboard.writeText(blogLink(el('blogUrl').value));
+    status('첫 댓글용 링크를 복사했습니다. 올린 Threads 글의 첫 댓글에 붙여넣으세요.');
+  });
+  action('insertFirstComment',async()=>{
+    if(!commentDraft)throw Error('블로그 유입형 본문을 Threads 작성창에 먼저 넣어주세요.');
+    const field=editor(), dialog=field?.closest('[role="dialog"]');
+    const flatten=value=>value.replace(/\s+/g,' ').trim();
+    const expected=flatten(commentDraft.post);
+    const replyDialog=dialog && /답글|댓글|reply/i.test(
+      [dialog.getAttribute('aria-label'),...(Array.from(dialog.querySelectorAll('[aria-label],[role="heading"]'),node=>node.getAttribute('aria-label')||node.innerText || ''))].join(' ')
+    );
+    const inDialog=dialog && flatten(dialog.innerText).includes(expected);
+    const detailPost=/^\/@[^/]+\/post\/[^/]+/.test(location.pathname)
+      && [...document.querySelectorAll('main [dir="auto"],[role="main"] [dir="auto"]')].some(node=>visible(node)&&flatten(node.innerText || '')===expected);
+    if(!field || !replyDialog || (!inDialog && !detailPost)){
+      throw Error('방금 올린 글의 답글 창을 연 뒤 다시 눌러주세요. 첫 댓글용 링크 복사도 사용할 수 있습니다.');
+    }
+    if(field.innerText.trim())throw Error('작성 중인 답글이 있습니다. 빈 답글 창에서 다시 눌러주세요.');
+    const link=blogLink(el('blogUrl').value);
+    field.focus();
+    document.execCommand('insertText',false,link);
+    if(field.innerText.trim()!==link)throw Error('첫 댓글 링크 입력 결과를 확인해주세요.');
+    status('답글 창에 링크를 넣었습니다. 내용을 확인한 뒤 댓글을 게시하세요.');
+  });
+  request({type:'THREAD_BLOG_READ'}).then(ready=>{
+    if(!ready)return;
+    commentDraft=ready;
+    if(el('post').value || el('topic').value || el('blogSource').value)return;
+    el('draftMode').value=blogThreadMode;
+    el('post').value=ready.post;
+    el('blogUrl').value=ready.link;
+    renderBlog();
+  }).catch(()=>{});
   action('draft',async()=>{
-    if(!el('topic').value.trim())throw Error('주제를 입력해주세요.');
+    const isBlog=el('draftMode').value===blogThreadMode;
+    const source=el(isBlog?'blogSource':'topic').value;
+    if(!source.trim())throw Error(isBlog?'블로그 원문을 입력해주세요.':'주제를 입력해주세요.');
+    if(isBlog)blogLink(el('blogUrl').value);
     status('Gemini가 게시글을 작성하고 있습니다.');
     seriesSeed=crypto.randomUUID();
-    const result=await generate('article',el('topic').value);
+    const result=await generate('article',source);
     resetPrompts();el('post').value=result.text;
+    renderBlog();
     result.prompts.forEach((prompt,i)=>{
       const label=document.createElement('label'),field=document.createElement('textarea');
       label.textContent=(i+1)+'번 이미지 프롬프트';field.value=prompt;field.oninput=clearPhotos;
@@ -143,14 +208,15 @@
     status('이미지가 준비되었습니다.');
   });
   action('insert',async()=>{
-    const post=el('post').value.trim();
-    if([...post].length<200 || [...post].length>300)throw Error('게시글을 공백 포함 200~300자로 입력해주세요.');
+    const mode=el('draftMode').value;
+    const post=validateThreadPost(el('post').value,mode);
+    const link=mode===blogThreadMode?blogLink(el('blogUrl').value):'';
     if(files.length!==Number(el('count').value))throw Error('선택한 장수의 이미지를 먼저 생성해주세요.');
     if(!editor())createButton()?.click();
     for(let i=0;i<35&&!editor();i++)await sleep(100);
     const field=editor(),dialog=field?.closest('[role="dialog"]');
     if(!field || !dialog)throw Error('Threads에서 새 작성창을 연 뒤 다시 눌러주세요.');
-    const normalize=s=>s.replace(/\s+/g,' ').trim();
+    const normalize=s=>mode===blogThreadMode?s.trim().replace(/\r\n/g,'\n'):s.replace(/\s+/g,' ').trim();
     const previews=()=>[...dialog.querySelectorAll('img')].filter(img=>visible(img) && mediaPreview(img));
     const pending=lastAttachment?.dialog===dialog && lastAttachment.post===post
       && files.length===lastAttachment.files.length && files.every((file,i)=>file===lastAttachment.files[i]);
@@ -160,7 +226,16 @@
       document.execCommand('insertText',false,post);
     }
     if(normalize(field.innerText)!==normalize(post))throw Error('게시글 입력 결과를 확인해주세요.');
-    if(!files.length){status('글을 입력했습니다. 확인한 뒤 직접 게시하세요.');return;}
+    const ready = async()=>{
+      if(mode===blogThreadMode) {
+        commentDraft=await request({type:'THREAD_BLOG_SAVE',post,link});
+        status('본문을 입력했습니다. 직접 게시한 뒤 답글 창을 열고 첫 댓글 링크를 넣으세요.');
+      } else {
+        status(files.length?'글과 사진 '+files.length+'장을 입력했습니다. 확인한 뒤 직접 게시하세요.'
+          :'글을 입력했습니다. 확인한 뒤 직접 게시하세요.');
+      }
+    };
+    if(!files.length){await ready();return;}
 
     const previewCount=()=>{
       const removeControls=[...dialog.querySelectorAll('button[aria-label],[role="button"][aria-label]')].filter(button=>
@@ -190,7 +265,7 @@
       throw Error('글은 입력됐습니다. 사진 '+previewCount()+'/'+files.length+'장이 확인됐습니다. 작성창의 미리보기를 확인해주세요.');
     }
     if(normalize(field.innerText)!==normalize(post))throw Error('사진 첨부 후 게시글 내용을 확인해주세요.');
-    status('글과 사진 '+files.length+'장을 입력했습니다. 확인한 뒤 직접 게시하세요.');
+    await ready();
   });
   function open(){
     el('offer').hidden=true;el('resume').hidden=true;el('work').hidden=false;
