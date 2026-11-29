@@ -6,6 +6,7 @@ import './2026-11-18-studio-appearance.mjs';
 import {mountHomePanel} from './2026-11-21-home-panel.mjs';
 import {mountHeartPanel} from './2026-11-23-heart-panel.mjs';
 const $=id=>document.getElementById(id),keys=Object.keys(formOf()).filter(id=>id!=='chat');
+$('installedVersion').textContent='v'+VERSION;
 let state=null,timer,pending=false,transferring=false,saves=Promise.resolve();
 let addingReviewPhotos=false;
 let draftProgress;
@@ -379,7 +380,14 @@ function diagnosticReport() {
  return [...header,'',...entries.map(log=>`${log.at} · ${log.event}\n${diagnosticDetails(log)}\n`),
   ...(entries.length ? [] : ['아직 상세 진단 기록이 없습니다.'])].join('\n');
 }
-async function sync(fill=false){const next=await api('STATE');const {job}=await chrome.storage.local.get('job');state={...next,job:job??next.job};if(fill){fillForm(state.form);fillDraft(state.draft);$('repo').value=state.settings.repo;}renderConnection();renderJob();renderHistory();renderLogs();await renderGallery();renderPreview();}
+async function sync(fill=false){
+ const next=await api('STATE');
+ const previous=state;
+ state=next;
+ if(fill || previous?.draftSlot!==next.draftSlot){fillForm(next.form);$('repo').value=next.settings.repo;}
+ if(fill || previous?.draft?.id!==next.draft.id)fillDraft(next.draft);
+ renderConnection();renderJob();renderHistory();renderLogs();await renderGallery();renderPreview();
+}
 function persist(){if(!state)return Promise.resolve();const revision=editRevision,slot=state.draftSlot,form=getForm(),draft=busy(state.job)||pending?null:getDraft();const next=saves.catch(()=>{}).then(()=>api('SAVE',{slot,form,...(draft?{draft}:{})}));saves=next;return next.then(()=>{savedRevision=Math.max(revision,savedRevision);$('saveState').textContent='현재 입력과 초안을 자동 저장했습니다.';},e=>{$('saveState').textContent='저장 실패: '+e.message;throw e;});}
 async function flush(){clearTimeout(timer);await persist();}
 function changedDraft(){editRevision++;sourceView();renderPreview();clearTimeout(timer);$('saveState').textContent='저장 중…';timer=setTimeout(()=>act(persist),450);}

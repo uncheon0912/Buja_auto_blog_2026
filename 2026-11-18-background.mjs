@@ -142,7 +142,7 @@ async function requestArticle(msg,s,{provider,prompt,attachments,form,slot,home}
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s.job.prompt.replace(/\s+/gu,' ').trim()));
   await rememberComposer(provider,Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join(''));
  }
- let job = {id:crypto.randomUUID(),kind:'article',provider,slot,home,length:form?.length,status:'preparing',stage:'connecting',started:now(),prompt,...(recovery?{replaceComposerDigest:recovery.blockedComposerDigest}:{})};
+ let job = {id:crypto.randomUUID(),kind:'article',provider,slot,home,draftId:home?undefined:s.draft.id,length:form?.length,status:'preparing',stage:'connecting',started:now(),prompt,...(recovery?{replaceComposerDigest:recovery.blockedComposerDigest}:{})};
  await change({job,...(form?{form}:{}),imageQueue:[]});
  await generationTrace(job,providerName(job)+' 초안 연결 시작','connect',{promptLength:prompt.length,attachmentCount:attachments.length});
  try {
@@ -298,16 +298,20 @@ async function result(msg,sender){
     await Promise.allSettled([deleteAssets(expired),closeFinishedGemini(job),generationTrace(job,providerName(job)+' 홈판 초안 저장 완료','saved',{observedPhotos:home.images.length})]);
     return {};
    }
-   if(s.inactiveDraft?.draft.title && sameDraftSubject(s.form,s.inactiveDraft.form) && similarArticle(parsed,s.inactiveDraft.draft)) {
-    throw Object.assign(Error('다른 탭의 초안과 제목이나 본문이 너무 비슷합니다. 기존 글을 보존했습니다. 초안 작성을 다시 눌러주세요.'),{code:'DRAFT_TOO_SIMILAR'});
+   if ((job.slot!=null && job.slot!==s.draftSlot) || (job.draftId && job.draftId!==s.draft.id)) {
+    throw Object.assign(Error('초안을 요청한 탭이나 작업이 바뀌었습니다. 응답을 확인해 직접 적용할 수 있습니다.'),{code:'DRAFT_TARGET_CHANGED'});
    }
    const editorForm=s.form.mode==='photo'?{...s.form,articleTitle:'',articleBody:'',articleSource:''}:s.form;
    const notes=reviewArticle(parsed,editorForm);
+   const alternate=s.inactiveDraft;
+   if(alternate?.draft.title && sameDraftSubject(s.form,alternate.form) && similarArticle(parsed,alternate.draft)) {
+    notes.push('다른 초안과 제목 또는 본문이 비슷합니다. 발행 전에 확인해주세요.');
+   }
    const draft=layoutArticle({...parsed,reviewNotes:notes},editorForm.articleTitle);
    const images = s.images.map(x=>x.source==='upload'&&x.draftId===s.draft.id?{...x,draftId:draft.id}:x);
    await snapshot('생성 전 초안',s);
    await change({draft,images,job:{...job,status:'done',stage:'saved',ended:now()}});
-   await Promise.allSettled([snapshot('Gemini 초안 생성'), generationTrace(job,providerName(job)+' 초안 저장 완료','saved',
+   await Promise.allSettled([snapshot(providerName(job)+' 초안 생성'), generationTrace(job,providerName(job)+' 초안 저장 완료','saved',
     {observedTextBlocks:draft.content.length,observedTags:draft.hashtags.length,plannedImages:draft.imagePrompts.length}), closeFinishedGemini(job)]);
   } catch (error) {
    const {job:latest} = await read();

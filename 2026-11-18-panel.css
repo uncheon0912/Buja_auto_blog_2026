@@ -371,6 +371,9 @@ button:focus-visible,.stylePicker label:focus-within{outline:3px solid #48ab92;o
 .studio-header {display:grid;grid-template-columns:auto minmax(0,1fr)}
 .studio-name small {white-space:normal;font-size:12px;line-height:1.5}
 .studio-name strong {white-space:normal}
+.installed-version{display:inline-block;color:var(--muted);font-size:12px;white-space:nowrap;vertical-align:middle}
+.hint.review-warning{color:#ff6f7c}
+:root[data-theme="light"] .hint.review-warning{color:#a91c30}
 .header-actions {grid-column:1/-1;margin:0;justify-content:flex-start}
 #installSteps {white-space:pre-line;overflow-wrap:anywhere;line-height:1.65;margin:1em 0}
 
