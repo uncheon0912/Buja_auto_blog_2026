@@ -131,12 +131,22 @@
  const sendButton=input=>[...(isChatGPT && composerScope(input) || document).querySelectorAll('button.send-button,button[aria-label],button[data-testid],button[data-test-id]')].find(el=>visible(el)&&!el.disabled&&(el.matches('button#composer-submit-button:not([data-testid=stop-button]),button[data-testid=send-button],button.send-button,button[data-test-id="send-button"]')||/^(send message|send|submit|메시지 보내기|보내기|프롬프트 (?:전송|보내기)|메시지 전송|전송)$/i.test((el.getAttribute('aria-label')||el.title||'').trim())));
  async function attach(attachments,current){
   if(!attachments?.length)return;
-  let input=[...document.querySelectorAll('input[type="file"]')].find(el=>!el.disabled);
-  if(!input){[...document.querySelectorAll('button[aria-label]')].find(el=>visible(el)&&/^(Add files|Upload files|Uploads and tools|파일 추가|파일 업로드|업로드 및 도구)$/i.test(el.getAttribute('aria-label')))?.click();await sleep(200);[...document.querySelectorAll('[role="menuitem"]')].find(el=>visible(el)&&/^(Upload files|파일 업로드)$/i.test(el.textContent.trim()))?.click();for(let i=0;i<20&&!input;i++){await sleep(150);input=[...document.querySelectorAll('input[type="file"]')].find(el=>!el.disabled);}}
-  if(!input)throw Error('Gemini 사진 첨부 입력창을 찾지 못했습니다. Gemini에서 파일 추가 메뉴를 연 뒤 다시 요청해주세요. 요청은 전송하지 않았습니다.');
-  if(attachments.length>1&&!input.multiple)throw Error('Gemini 첨부창이 여러 사진 업로드를 허용하지 않습니다. 사진을 한 장만 선택하거나 파일 추가 메뉴를 확인해주세요.');
+  const findInput = () => {
+   const selector = 'input[type="file"]:not(:disabled)';
+   const activeEditor = editor();
+   return (activeEditor && composerScope(activeEditor)?.querySelector(selector)) || document.querySelector(selector);
+  };
+  let input=findInput();
+  if(!input){[...document.querySelectorAll('button[aria-label]')].find(el=>visible(el)&&/^(Add files|Upload files|Uploads and tools|파일 추가|파일 업로드|업로드 및 도구)$/i.test(el.getAttribute('aria-label')))?.click();await sleep(200);[...document.querySelectorAll('[role="menuitem"]')].find(el=>visible(el)&&/^(Upload files|파일 업로드)$/i.test(el.textContent.trim()))?.click();for(let i=0;i<20&&!input;i++){await sleep(150);input=findInput();}}
+  if(!input)throw Object.assign(Error('Gemini 사진 첨부 입력창을 찾지 못했습니다. 파일 추가 메뉴를 확인해주세요. 요청은 전송하지 않았습니다.'),{code:'AI_ATTACHMENT_INPUT_MISSING'});
+  if(attachments.length>1&&!input.multiple)throw Object.assign(Error('Gemini 첨부창이 여러 사진 업로드를 허용하지 않습니다. 사진을 한 장만 선택하거나 파일 추가 메뉴를 확인해주세요.'),{code:'AI_ATTACHMENT_MULTIPLE_UNSUPPORTED'});
   const dt=new DataTransfer();for(const x of attachments){if(current.cancelled)return;const r=await fetch(x.data);const b=await r.blob();dt.items.add(new File([b],x.name||'reference.png',{type:b.type}));}
-  input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));await sleep(1800);
+  if(current.cancelled)return;
+  input.files=dt.files;
+  if (!input.isConnected || input.files.length!==attachments.length) {
+   throw Object.assign(Error('AI 첨부 입력칸에 사진을 넣지 못했습니다. 요청은 전송하지 않았습니다.'),{code:'AI_ATTACHMENT_INPUT_REJECTED'});
+  }
+  input.dispatchEvent(new Event('change',{bubbles:true}));
  }
  async function collectImage(img){
   const url=img.currentSrc||img.src;
@@ -145,7 +155,7 @@
   return {url};
  }
  async function run(job,attachments,current){
-  const reportStage = stage => void chrome.runtime.sendMessage({type:'BUJA_STAGE',jobId:job.id,stage}).catch(()=>{});
+  const reportStage = (stage,details={}) => void chrome.runtime.sendMessage({type:'BUJA_STAGE',jobId:job.id,stage,...details}).catch(()=>{});
   const report=async value=>{
    if(current.cancelled)return;
    reporting.add(job.id);
@@ -183,7 +193,17 @@
    const baseline=new Map(responses().map(x=>[x,responseText(x,job.kind)]));
    const oldImages=new Set((isChatGPT ? chatImages() : responses().flatMap(el=>[...el.querySelectorAll('img')])).map(imageURL));
    const previousUserTurns=isChatGPT ? new Set(document.querySelectorAll(userTurnSelector)) : new Set();
-   await attach(attachments,current);if(current.cancelled)return;
+   if (attachments?.length) {
+    try { await attach(attachments,current); }
+    catch (error) {
+     if (error.code) throw error;
+     throw Object.assign(Error('사진 파일을 AI 첨부 입력칸에 전달하지 못했습니다. 요청은 전송하지 않았습니다.'),{code:'AI_ATTACHMENT_INPUT_FAILED'});
+    }
+    if(current.cancelled)return;
+    reportStage('attachment-input',{attachmentCount:attachments.length});
+    await sleep(1800);
+    if(current.cancelled)return;
+   }
    input=editor();
    if(!input || normalizeComposer(inputText(input))!==previous){await blocked(input);return;}
    if(!insertPrompt(input,job.prompt))throw Error('Gemini 요청 입력에 실패했습니다. 프롬프트 복사를 사용해주세요.');
@@ -257,7 +277,7 @@
     return;
    }
    if(!current.cancelled)throw Error(job.kind==='image'?'5분 안에 생성 이미지를 수집하지 못했습니다. Gemini에서 내려받은 파일을 갤러리에 직접 추가해주세요.':'3분 안에 초안을 수집하지 못했습니다. Gemini 응답을 직접 붙여넣어주세요.');
-  }catch(e){if(!current.cancelled)await report({error:isChatGPT?e.message.replaceAll('Gemini','ChatGPT'):e.message});}finally{observer?.disconnect();if(task===current)task=null;}
+  }catch(e){if(!current.cancelled)await report({error:isChatGPT?e.message.replaceAll('Gemini','ChatGPT'):e.message,...(e.code?{code:e.code}:{})});}finally{observer?.disconnect();if(task===current)task=null;}
  }
  chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;

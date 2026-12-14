@@ -1,5 +1,5 @@
 (async () => {
-  const {blogLink,blogThreadMode,validateThreadPost}=await import(chrome.runtime.getURL('2026-11-23-threads-blog.mjs'));
+  const {blogLink,blogThreadMode,threadImageStyles,validateThreadPost}=await import(chrome.runtime.getURL('2026-11-23-threads-blog.mjs'));
   const visible = node => node && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
   function createButton() {
     return [...document.querySelectorAll('button,[role="button"],a[href="/create"]')].find(node => {
@@ -83,7 +83,14 @@
     ui.append(h);handles.push(h);drag(h,corner);
   }
   addEventListener('resize',()=>{if(anchored){const r=host.getBoundingClientRect();place(r.x,r.y,r.width,r.height);}});
-  for(const name of ['아이폰 실사','애니메이션','치비','3D 글래스 스타일','텍스트','강렬한포스터'])el('style').add(new Option(name,name));
+  for (const [value,label] of Object.entries(threadImageStyles)) el('style').add(new Option(label,value));
+  // The closed shadow root hides these fields from the page's shortcut handlers.
+  // Keep native text editing and IME behavior by stopping propagation only.
+  for (const type of ['keydown','keypress','keyup','beforeinput','paste']) {
+    ui.addEventListener(type,event=>{
+      if(event.target.matches?.('textarea,input'))event.stopPropagation();
+    });
+  }
   let batch='',seriesSeed=crypto.randomUUID();
   el('style').onchange=()=>{clearPhotos();};
   for(let i=0;i<=10;i++) el('count').add(new Option(i ? i+'장' : '글만 작성',String(i)));

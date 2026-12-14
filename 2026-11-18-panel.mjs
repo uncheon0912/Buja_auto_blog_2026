@@ -1,9 +1,8 @@
-import {VERSION,DEFAULT_ACCENT,busy,choices,formOf,draftOf,parseDraft,htmlOf,articlePrompt,sameDraftSubject,imagePrompt,backupOf,imageTypeRatios,seriesNames} from './2026-11-18-core.mjs';
+import {VERSION,DEFAULT_ACCENT,busy,choices,formOf,draftOf,draftFields,missingDraftMessage,parseDraft,htmlOf,articlePrompt,sameDraftSubject,imagePrompt,backupOf,imageTypeRatios,seriesNames} from './2026-11-18-core.mjs';
 import {getBlob,getData} from './2026-11-18-assets.mjs';
 import { blocksOf, fixedPhotoPosition, imageAnchor, photoPlacements, textOfBlock } from './2026-11-18-document.mjs';
 import { connectionKey, transferKey, platformNames } from './2026-11-18-platforms.mjs';
 import './2026-11-18-studio-appearance.mjs';
-import {mountHomePanel} from './2026-11-21-home-panel.mjs';
 import {mountHeartPanel} from './2026-11-23-heart-panel.mjs';
 const $=id=>document.getElementById(id),keys=Object.keys(formOf()).filter(id=>id!=='chat');
 $('installedVersion').textContent='v'+VERSION;
@@ -46,30 +45,11 @@ function showDraftError(message, code) {
 }
 const act=async fn=>{try{await fn();}catch(e){
   notice(e.message,true);
-  if (e.code === 'GEMINI_CONNECTION' || e.code?.startsWith('AI_') || e.code === 'DRAFT_RESPONSE') showDraftError(e.message,e.code);
+  if (e.code === 'GEMINI_CONNECTION' || e.code?.startsWith('AI_') || ['DRAFT_RESPONSE','DRAFT_SAVE_FAILED'].includes(e.code)) showDraftError(e.message,e.code);
 }};
 const click=(id,fn)=>$(id).addEventListener('click',()=>act(fn));
-let postingMode='general', switchingDraft=false;
-const heartPanel=mountHeartPanel({windowId:panelWindowId,getEditor:()=>postingMode==='home'?state?.homeConnection:state?.connection,act,notice});
-const homePanel=mountHomePanel({api,act,click,getState:()=>state,sync,notice,confirmCleanup:confirmPostCleanup});
-async function showPostingMode(mode) {
-  if(mode!==postingMode) {
-    if(postingMode==='home')await homePanel.flush();
-    else await flush();
-  }
-  postingMode=mode;
-  const home=mode==='home';
-  for (const [id,selected] of [['modeGeneral',!home],['modeHome',home]]) $(id).setAttribute('aria-pressed',String(selected));
-  for (const id of ['generalWorkspace','loadTestDraft','export','import','savePrefs','resetCurrent']) $(id).hidden=home;
-  $('homeWorkspace').hidden=!home;
-  $('notice').hidden=true;
-  homePanel.fill();
-  renderConnection();
-  renderJob();
-  await chrome.storage.local.set({postingMode:mode});
-}
-click('modeGeneral',()=>showPostingMode('general'));
-click('modeHome',()=>showPostingMode('home'));
+let switchingDraft=false;
+const heartPanel=mountHeartPanel({windowId:panelWindowId,getEditor:()=>state?.connection,act,notice});
 for (const key of ['tone','length','articleType','preset','ratio','imageType']) {
   for (const value of choices[key]) {
     const option = document.createElement('option');
@@ -223,7 +203,7 @@ function renderPreview() {
 }
 function renderDraftProgress() {
   const job = state?.job;
-  if ((postingMode==='home')!==Boolean(job?.home) && (job || postingMode==='home')) {
+  if (job?.home) {
     $('draftProgress').hidden=true;
     clearInterval(draftProgressTimer);
     draftProgressTimer=undefined;
@@ -276,7 +256,7 @@ function renderDraftProgress() {
   }
 }
 
-function renderJob(){renderDraftProgress();const running=addingReviewPhotos||switchingDraft||pending||draftProgress?.status==='connecting'||busy(state?.job)||transferring;for(const id of ['generate','revise','generateImages','applyManual','draftTitle','draftBody','summary','hashtags','photoFiles','referenceFile','import','clearImages','clearDraft','loadTestDraft','resetCurrent','purgeHistory','draftSlot1','draftSlot2','hideImageNumber','clearArticleReference','articleTitle','articleBody','articleSource','useArticleReference','adCoupang','adNaver','adOther'])$(id).disabled=!!running;
+function renderJob(){renderDraftProgress();const running=addingReviewPhotos||switchingDraft||pending||draftProgress?.status==='connecting'||busy(state?.job)||transferring;for(const id of ['generate','revise','generateImages','applyManual','draftTitle','draftBody','summary','hashtags','photoFiles','referenceFile','import','clearImages','clearDraft','loadTestDraft','resetCurrent','purgeHistory','draftSlot1','draftSlot2','hideImageNumber','clearArticleReference','articleTitle','articleBody','articleSource','useArticleReference','authorPersona','requireAuthorPersona','adCoupang','adNaver','adOther'])$(id).disabled=!!running;
  $('adBrand').disabled=!!running || !$('adOther').checked;
  $('useArticleReference').disabled=!!running || $('mode').value==='photo';
  $('mode').disabled=!!running;for(const e of document.querySelectorAll('#gallery button,#gallery input,#gallery textarea'))e.disabled=!!running;
@@ -290,7 +270,10 @@ function renderJob(){renderDraftProgress();const running=addingReviewPhotos||swi
  $('cancel').hidden=!busy(state?.job);const j=state?.job?.home ? null : state?.job;
  $('jobState').textContent=j?.status==='running'?`${j.kind==='image'?'이미지 응답을 기다립니다.':'초안 진행 단계는 상단에서 확인할 수 있습니다.'}${state.imageQueue.length?` 남은 이미지 ${state.imageQueue.length}장.`:''}`:pending||j?.status==='preparing'?'AI 탭을 준비하고 입력창을 확인하는 중입니다.':j?.status==='error'?j.error:j?.status==='cancelled'?'수집을 중단했습니다. AI 자체 생성은 해당 화면에서 중지할 수 있습니다.':j?.status==='done'?'결과를 가져왔습니다. 내용을 확인해주세요.':'주제와 조건을 입력하면 시작할 수 있습니다.';
  const reviewNames=$('mode').value==='photo' ? state?.images.filter(image=>image.draftId===state.draft.id && image.reviewPhoto).map(image=>image.name) : null;
- $('referenceName').textContent=reviewNames ? (reviewNames.length?'후기 사진 순서 · '+reviewNames.join(' → '):'선택된 후기 사진 없음') : state?.reference ? '참고 사진: '+state.reference.name : '선택된 참고 사진 없음';
+ $('clearReference').hidden = !state?.reference;
+ $('clearReference').disabled = !!running;
+ $('referenceName').textContent=reviewNames ? (reviewNames.length?'후기 사진 순서 · '+reviewNames.join(' → '):'선택된 후기 사진 없음') : state?.reference ? '이미지 생성에 첨부할 참고 사진: '+state.reference.name : '선택된 참고 사진 없음';
+ if (reviewNames && state?.reference) $('referenceName').textContent += '\n이미지 생성에 첨부할 참고 사진: '+state.reference.name;
  const customPrompt = $('preferImagePrompt').checked;
  $('preferImagePrompt').disabled = !!running;
  const storedStyle = state?.draft?.imageSeriesStyle;
@@ -302,12 +285,11 @@ function renderJob(){renderDraftProgress();const running=addingReviewPhotos||swi
  $('imageType').disabled = !!running || !!seriesStyle || customPrompt;
  $('draftSlot1').setAttribute('aria-pressed',String(state?.draftSlot!==2));
  $('draftSlot2').setAttribute('aria-pressed',String(state?.draftSlot===2));
- homePanel.render();
  $('imageSeriesStyle').textContent = customPrompt && health ? '건강포스팅의 해부학 구성을 유지하며 사용자 연출을 반영합니다.' : customPrompt ? '사용자 프롬프트 우선 적용' : seriesStyle ? `이 글의 이미지 스타일 · ${seriesStyle}` : '선택한 스타일을 이 글의 모든 생성 이미지에 적용합니다.';
 }
 function renderConnection() {
   heartPanel.refresh();
-  const connection = postingMode==='home' ? state?.homeConnection : state?.connection;
+  const connection = state?.connection;
   const connected = Boolean(connection && !connection.invalid);
   for (const id of ['connectTop','connectBottom','helpConnect']) {
     const button = $(id);
@@ -329,12 +311,12 @@ function renderConnection() {
   $('targetText').textContent = message;
   $('disconnect').disabled = !connection;
   renderTransfer();
-  homePanel.render();
 }
 
 function renderTransfer(photoCount = state?.images.filter(image => image.draftId === state.draft.id).length || 0) {
   const connected = state?.connection && !state.connection.invalid;
-  const draftReady = Boolean($('draftTitle').value.trim() && $('draftBody').value.trim());
+  const fields = draftFields({title:$('draftTitle').value,body:$('draftBody').value});
+  const draftReady = fields.hasTitle && fields.hasBody;
   const generating = pending || busy(state?.job);
   const progress = state?.transfer;
   const running = transferring || progress?.status === 'running';
@@ -353,7 +335,7 @@ function renderTransfer(photoCount = state?.images.filter(image => image.draftId
   if (connected && (running || hasResult || progress?.status === 'blocked')) status = progress?.message || '입력 결과를 확인하고 있습니다.';
   else if (generating) status = '진행 중인 생성이 끝나면 전송할 수 있습니다.';
   else if (!connected) status = '① 현재 탭 연결에서 글쓰기창을 지정하세요.';
-  else if (!draftReady) status = '제목과 본문을 작성하면 전송할 수 있습니다.';
+  else if (!draftReady) status = missingDraftMessage(state.draftSlot,fields,draftFields(state.inactiveDraft?.draft));
   if (failed && !running) status += '\n오른쪽 편집기에서 본문과 삽입된 사진을 지운 뒤 ‘본문 비운 뒤 다시 입력’을 눌러주세요.';
   if ($('transferStatus').textContent !== status) $('transferStatus').textContent = status;
 }
@@ -374,9 +356,13 @@ function diagnosticReport() {
  const entries = (state?.logs||[]).filter(log=>log.diagnostic).toReversed();
  const latestFailure = entries.findLast(log=>log.diagnostic.status === 'review' || log.diagnostic.status === 'retryable'
   || /실패|오류|중단/.test(log.event));
+ const slot = state?.draftSlot ?? 1;
+ const current = draftFields(state?.draft);
+ const alternate = draftFields(state?.inactiveDraft?.draft);
+ const describe = (number,fields,selected='') => '초안 '+number+selected+' · 제목 '+(fields.hasTitle?'있음':'없음')+' · 본문 '+(fields.hasBody?'있음':'없음');
  const header = [`부사연 슈퍼노바 SNS 진단 리포트 · ${VERSION}`, `생성 시각 UTC ${new Date().toISOString()}`,
   latestFailure ? `최근 오류 ${latestFailure.event} · ${latestFailure.diagnostic.code || ''}` : '',
-  latestFailure?.diagnostic.operationId ? `전송 또는 생성 ID ${latestFailure.diagnostic.operationId}` : ''].filter(Boolean);
+  latestFailure?.diagnostic.operationId ? `전송 또는 생성 ID ${latestFailure.diagnostic.operationId}` : '',describe(slot,current,' (선택됨)'),describe(3-slot,alternate)].filter(Boolean);
  return [...header,'',...entries.map(log=>`${log.at} · ${log.event}\n${diagnosticDetails(log)}\n`),
   ...(entries.length ? [] : ['아직 상세 진단 기록이 없습니다.'])].join('\n');
 }
@@ -514,7 +500,7 @@ async function renderGallery(){
    if(!prompt.value.trim())throw Error('복사할 이미지 프롬프트가 없습니다.');
    const draft = getDraft();
    if (image.draftId !== draft.id) return copy(prompt.value);
-   return copy(imagePrompt(getForm(), draft, {...image, label:caption.value || image.name, prompt:prompt.value}));
+   return copy(imagePrompt(getForm(), draft, {...image, label:caption.value || image.name, prompt:prompt.value},Boolean(state.reference)));
  };
  button('프롬프트 복사',copyPrompt,image.prompt?.trim()?quick:row);
  button('이미지 내려받기',async()=>download(await getBlob(image.id),`2026-11-18-${image.name.replace(/[^\p{L}\p{N}_.-]/gu,'_')}`));
@@ -548,12 +534,26 @@ async function renderGallery(){
  gallery.scrollTop=scrollPosition;renderJob();renderPreview();
 }
 async function upload(file,reference=false,replaceId=null,reviewPhoto=false){if(!file)return;if(file.size>8*1024*1024)throw Error('장당 8MB 이하 사진을 선택해주세요.');const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일 읽기 실패'));r.readAsDataURL(file);});await api('ADD_IMAGE',{data,name:file.name,reference,replaceId,reviewPhoto});await sync();notice(reference?'참고 사진을 저장했습니다.':'사진을 갤러리에 추가했습니다. 설명과 문단 위치를 설정해주세요.');}
-$('photoFiles').addEventListener('change',()=>act(async()=>{await flush();for(const file of $('photoFiles').files)await upload(file);$('photoFiles').value='';}));
+$('photoFiles').addEventListener('change',()=>act(async()=>{
+ const files = [...$('photoFiles').files];
+ $('photoFiles').value = '';
+ if (!files.length) return;
+ await flush();
+ for (const file of files) await upload(file);
+}));
+click('clearReference',async()=>{await api('CLEAR_REFERENCE');await sync();notice('참고 사진 선택을 해제했습니다.');});
 $('referenceFile').addEventListener('change',()=>act(async()=>{
  const files=[...$('referenceFile').files];
  $('referenceFile').value='';
  if(!files.length || addingReviewPhotos)return;
- if($('mode').value!=='photo'){await upload(files[0],true);return;}
+ if($('mode').value!=='photo'){
+  try { await upload(files[0],true); }
+  catch (error) {
+   if (!error.code) await api('REFERENCE_READ_FAILED').catch(()=>{});
+   throw error;
+  }
+  return;
+ }
  const current=state.images.filter(image=>image.draftId===state.draft.id);
  if(current.length+files.length>10)throw Error('현재 초안 사진은 10장까지 추가할 수 있습니다.');
  if(files.some(file=>file.size>8*1024*1024))throw Error('장당 8MB 이하의 후기 사진을 선택해주세요.');
@@ -573,7 +573,7 @@ async function connect(){
  const [tab]=await chrome.tabs.query({active:true,windowId:panelWindowId});
  if(!tab?.id) throw Error('이 창에서 연결하려는 네이버 또는 글쓰기 탭을 선택해주세요.');
  if(await heartPanel.connectFeed(tab))return;
- const c=await api('CONNECT',{tabId:tab.id,workspace:postingMode});
+ const c=await api('CONNECT',{tabId:tab.id});
  await sync();
  notice(c.platformName+' 글쓰기창을 연결했습니다.');
 }
@@ -582,7 +582,7 @@ click('openNaver',()=>api('OPEN_SITE',{platform:'naver'}));
 $('mode').addEventListener('change',async()=>{if($('mode').value==='threads'){ $('mode').value=state.form.mode; await api('OPEN_SITE',{platform:'threads'}); }sourceView();renderJob();});
 click('helpOpenNaver',()=>api('OPEN_SITE',{platform:$('platform').value}));
 $('platform').addEventListener('change',()=>{$('helpOpenNaver').textContent=($('platform').value==='threads'?'Threads':platformNames[$('platform').value]||platformNames.naver)+' 열기';});
-click('disconnect',async()=>{await api('DISCONNECT',{workspace:postingMode});await sync();});
+click('disconnect',async()=>{await api('DISCONNECT');await sync();});
 click('installGuide',async()=>{
  $('installVersion').textContent='현재 설치 버전 '+chrome.runtime.getManifest().version;
  const response=await fetch(chrome.runtime.getURL('2026-11-19-설치가이드.txt'));
@@ -595,6 +595,10 @@ click('help',()=>$('helpDialog').showModal());for(const id of ['helpDone','close
 $('helpDialog').addEventListener('cancel',()=>{void api('ONBOARD');});
 async function generate(revision='',recoverJobId) {
   if (!state || addingReviewPhotos || pending || draftProgress?.status === 'connecting' || busy(state.job) || transferring) return;
+  if ($('requireAuthorPersona').checked && !$('authorPersona').value.trim()) {
+    $('authorPersona').focus();
+    throw Error('글을 쓰는 화자를 입력해주세요.');
+  }
   draftProgress = {status: 'connecting', started: Date.now(), percent: 1, previousId: state.job?.id};
   renderJob();
   try {
@@ -633,7 +637,7 @@ function confirmPostCleanup(heading,message){
 }
 click('resetCurrent',async()=>{
  const draftId=state.draft.id;
- if(!await confirmPostCleanup('현재 포스팅 초기화','입력한 주제와 현재 초안·갤러리·기사·광고 표시를 비우고 글쓰기 설정을 기본값으로 돌립니다.'))return;
+ if(!await confirmPostCleanup('현재 포스팅 초기화','입력한 주제와 현재 초안·갤러리·기사·화자·광고 표시를 비우고 글쓰기 설정을 기본값으로 돌립니다.'))return;
  await flush();
  await api('RESET_CURRENT_POST',{draftId});
  for(const id of ['revision','manual']) $(id).value='';
@@ -703,9 +707,14 @@ click('clearArticleReference', async () => {
 click('resetAccent',()=>{$('accent').value=DEFAULT_ACCENT;renderPreview();void act(flush);});
 click('save',async()=>{await flush();await api('SNAPSHOT');await sync();notice('현재 초안과 사진을 History에 보관했습니다.');});
 async function copy(s){await navigator.clipboard.writeText(s);notice('클립보드에 복사했습니다.');}
-function copyableDraft() {
+async function copyableDraft() {
   const draft = getDraft();
-  if (!draft.title || !draft.body.trim()) throw Error('복사할 초안을 먼저 준비해주세요.');
+  const fields = draftFields(draft);
+  if (!fields.hasTitle || !fields.hasBody) {
+    await flush();
+    await api('CHECK_COPY_DRAFT');
+    throw Error(missingDraftMessage(state.draftSlot,fields,draftFields(state.inactiveDraft?.draft)));
+  }
   return draft;
 }
 function articleText(draft) {
@@ -714,9 +723,9 @@ function articleText(draft) {
   return [draft.title, draft.summary, ...blocks, draft.hashtags.map(tag => '#' + tag).join(' ')]
     .filter(Boolean).join('\n\n');
 }
-click('copy',()=>copy(articleText(copyableDraft())));
+click('copy',async()=>copy(articleText(await copyableDraft())));
 click('copyHTML',async()=>{
-  const draft = copyableDraft();
+  const draft = await copyableDraft();
   const item = new ClipboardItem({
     'text/html': new Blob([htmlOf(draft,getForm())], {type:'text/html'}),
     'text/plain': new Blob([articleText(draft)], {type:'text/plain'})
@@ -767,7 +776,6 @@ async function switchView(view) {
 }
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => act(() => switchView(tab.dataset.view))));
 click('draftProgressJump', async () => {
-  if (postingMode==='home'){$('homeSection').focus();return;}
   if ($('view-write').hidden) await switchView('write');
   document.querySelector('.workflow a[href="#draftSection"]').click();
 });
@@ -809,7 +817,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   const job = changes.job?.newValue;
   const generated = job?.kind === 'article' && !job.home && !job.threadsTab && job.status === 'done';
   const changedDraft=changes.draft && changes.draft.oldValue?.id!==changes.draft.newValue?.id;
-  if(changedDraft && !state.draft.title && !state.draft.body && !state.job){
+  if(changedDraft && !state.draft.title && !state.draft.body && !state.job && draftProgress?.status!=='connecting'){
    clearInterval(draftProgressTimer);draftProgressTimer=undefined;draftProgress=undefined;
    $('draftProgress').hidden=true;
   }
@@ -825,7 +833,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if (job?.status === 'error') {
     notice(job.error,true);
     if (job.raw && !job.home && !job.threadsTab) $('manual').value=job.raw;
-    if (job.code === 'DRAFT_RESPONSE') showDraftError(job.error,job.code);
+    if (['DRAFT_RESPONSE','DRAFT_SAVE_FAILED'].includes(job.code)) showDraftError(job.error,job.code);
   }
 });
 window.addEventListener('pagehide',()=>{clearTimeout(timer);clearInterval(draftProgressTimer);if(editRevision!==savedRevision)void persist().catch(()=>{});galleryObserver.disconnect();for(const pendingURL of previews.values())void pendingURL.then(url=>URL.revokeObjectURL(url),()=>{});previews.clear();});
@@ -833,6 +841,6 @@ await act(async()=>{
  await api('RESTORE_PREFS');
  await sync(true);
  const {postingMode:savedMode}=await chrome.storage.local.get('postingMode');
- await showPostingMode(savedMode==='home'?'home':'general');
+ if (savedMode==='home') await chrome.storage.local.set({postingMode:'general'});
  if(!state.onboarded)$('helpDialog').showModal();
 });

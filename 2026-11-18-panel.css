@@ -438,7 +438,7 @@ button:focus-visible,.stylePicker label:focus-within{outline:3px solid #48ab92;o
 .posting-tabs button[aria-pressed="true"], .draft-tabs button[aria-pressed="true"] {
   color: var(--accent); border-color: var(--accent); background: var(--tint);
 }
-#modeHome[aria-pressed="true"] { color: #ffdcbd; background: #482d23; border-color: #f5a97e; }
+#modeHome:disabled { color: var(--muted); background: var(--field); border-color: var(--border); opacity: .65; }
 #loadTestDraft:not(:disabled):not(.has-editor), #loadTestDraft:not(:disabled):not(.has-editor):hover {
   color: #231d00; background: #faff52; border-color: #f9ff82; box-shadow: 0 0 13px #faff5250;
 }

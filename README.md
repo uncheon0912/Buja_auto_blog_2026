@@ -8,11 +8,13 @@
 
 포함된 Three.js에는 [해당 구성요소의 라이선스](./2026-11-18-three-LICENSE.txt)가 적용됩니다.
 
-**현재 소스 버전 0.5.44** · [0.5.44 설치 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.44/2026-11-29-Buja-Supernova-SNS-0.5.44.zip) · [기존 버전별 배포 파일](https://github.com/uncheon0912/Buja_auto_blog_2026/releases)
+**현재 소스 버전 0.5.48** · [0.5.48 설치 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-13-%EB%B6%80%EC%82%AC%EC%97%B0-%EC%8A%88%ED%8D%BC%EB%85%B8%EB%B0%94-SNS-0.5.48-%EC%84%A4%EC%B9%98%EC%9A%A9.zip) · [0.5.48 소스 백업 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-15-%EB%B6%80%EC%82%AC%EC%97%B0-%EC%8A%88%ED%8D%BC%EB%85%B8%EB%B0%94-SNS-0.5.48-%EC%86%8C%EC%8A%A4%EB%B0%B1%EC%97%85.zip) · [버전별 배포 파일](https://github.com/uncheon0912/Buja_auto_blog_2026/releases)
+
+릴리스에는 설치 ZIP과 복원용 소스 백업 ZIP을 함께 제공합니다.
 
 처음 설치하기
 
-1. 위의 0.5.44 설치 ZIP을 내려받으세요. 이전 버전이 필요하면 버전별 배포 파일에서 내려받을 수 있습니다.
+1. 위의 0.5.48 설치 ZIP을 내려받으세요. 이전 버전이 필요하면 버전별 배포 파일에서 내려받을 수 있습니다.
 2. ZIP의 압축을 풀고 계속 사용할 폴더에 보관하세요. 폴더를 열어 manifest.json이 보이는지 확인하세요.
 3. Chrome 주소창에 chrome://extensions 를 입력하고 오른쪽 위 ‘개발자 모드’를 켜세요.
 4. ‘압축해제된 확장 프로그램을 로드합니다’를 누르고 manifest.json이 들어 있는 폴더를 선택하세요.
@@ -20,7 +22,7 @@
 
 기존 버전 업데이트
 
-작업 중인 전송을 마치고 패널에서 ‘템플릿 저장’를 누르세요. 새 ZIP의 압축을 푼 뒤, 기존에 등록한 폴더 안에 새 버전 파일을 복사하세요. chrome://extensions 에서 해당 확장의 새로고침 버튼을 누르고 패널을 다시 여세요. 이미 열려 있던 글쓰기 탭은 작성 내용을 보관한 뒤 새로고침하고 다시 연결하세요.
+작업 중인 전송을 마치고 패널에서 ‘템플릿 저장’을 누르세요. 새 ZIP의 압축을 푼 뒤, 기존에 등록한 폴더 안에 새 버전 파일을 복사하세요. chrome://extensions 에서 해당 확장의 새로고침 버튼을 누르고 패널을 다시 여세요. 이미 열려 있던 글쓰기 탭은 작성 내용을 보관한 뒤 새로고침하고 다시 연결하세요.
 
 
 패널의 **템플릿 가져오기**에서 기존 버전에서 만든 백업 JSON도 불러올 수 있습니다.
