@@ -8,7 +8,7 @@
 
 포함된 Three.js에는 [해당 구성요소의 라이선스](./2026-11-18-three-LICENSE.txt)가 적용됩니다.
 
-**현재 소스 버전 0.5.48** · [0.5.48 설치 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-13-%EB%B6%80%EC%82%AC%EC%97%B0-%EC%8A%88%ED%8D%BC%EB%85%B8%EB%B0%94-SNS-0.5.48-%EC%84%A4%EC%B9%98%EC%9A%A9.zip) · [0.5.48 소스 백업 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-15-%EB%B6%80%EC%82%AC%EC%97%B0-%EC%8A%88%ED%8D%BC%EB%85%B8%EB%B0%94-SNS-0.5.48-%EC%86%8C%EC%8A%A4%EB%B0%B1%EC%97%85.zip) · [버전별 배포 파일](https://github.com/uncheon0912/Buja_auto_blog_2026/releases)
+**현재 소스 버전 0.5.48** · [0.5.48 설치 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-13-Buja-Supernova-SNS-0.5.48-Install.zip) · [0.5.48 소스 백업 ZIP](https://github.com/uncheon0912/Buja_auto_blog_2026/releases/download/v0.5.48/2026-12-15-Buja-Supernova-SNS-0.5.48-Source-Backup.zip) · [버전별 배포 파일](https://github.com/uncheon0912/Buja_auto_blog_2026/releases)
 
 릴리스에는 설치 ZIP과 복원용 소스 백업 ZIP을 함께 제공합니다.
 
